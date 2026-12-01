@@ -27,7 +27,7 @@ let inst=null;
 function mount(view){
   if(inst&&inst.onDestroy) inst.onDestroy();
   host.innerHTML=HTML;
-  const ctx={$container:[host],settings:{dataMode:'demo',view:view},data:[]};
+  const ctx={$container:[host],settings:{dataMode:'demo',view:view,showDemoLabel:new URLSearchParams(location.search).has('label')},data:[]};
   const self_={ctx}; new Function('self',JS)(self_); self_.onInit(); inst=self_;
 }
 // Bar kontrol (skenario / hujan / tampilan) disembunyikan; tampilkan dengan  preview.html?controls=1

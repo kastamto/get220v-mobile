@@ -12,6 +12,7 @@ const settingsSchema = JSON.stringify({
       view: { type: 'string', title: 'View', default: 'full' },
       systemName: { type: 'string', title: 'Judul sistem', default: 'NISMARA Water System' },
       dataMode: { type: 'string', title: 'Sumber data', default: 'live' },
+      showDemoLabel: { type: 'boolean', title: "Tampilkan label 'DEMO DATA' saat Sumber data = Demo", default: true },
       siteName: { type: 'string', title: 'Nama site (header SCADA)', default: 'Gedung Utama' },
       siteSub: { type: 'string', title: 'Sub-judul site', default: 'Site 01 · Water & Irrigation' },
       userRole: { type: 'string', title: 'Peran tampilan (viewer menonaktifkan kontrol)', default: 'operator' },
@@ -33,7 +34,7 @@ const settingsSchema = JSON.stringify({
     { key: 'dataMode', type: 'rc-select', multiple: false, items: [ { value: 'live', label: 'Live (data device ThingsBoard)' }, { value: 'demo', label: 'Demo (data simulasi bawaan widget)' } ] },
     { key: 'userRole', type: 'rc-select', multiple: false, items: [ { value: 'viewer', label: 'Viewer' }, { value: 'operator', label: 'Operator' }, { value: 'admin', label: 'Admin' } ] },
     { key: 'theme', type: 'rc-select', multiple: false, items: [ { value: 'dark', label: 'Gelap' }, { value: 'light', label: 'Terang' } ] },
-    'siteName', 'siteSub',
+    'showDemoLabel', 'siteName', 'siteSub',
     'systemName', 'irrigControl', 'gwtT1CapacityL', 'gwtT2CapacityL', 'rwCapacityL', 'roofTankCapacityL',
     'soilDryPct', 'soilWetPct', 'zoneFlowLpm', 'offlineMs'
   ]

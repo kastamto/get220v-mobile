@@ -31,6 +31,7 @@ KPI, tren 24 jam, dan status bar komunikasi. Halaman lain (Overview, Water, Irri
 **Mode data** (`dataMode` di pengaturan widget): `live` = telemetry device ThingsBoard; `demo` = mesin data simulasi di dalam widget
 (riwayat 24 jam + pergerakan realistis, tanpa device). Pada mode demo, perintah valve hanya mengubah simulasi — **tidak menulis ke device** —
 dan header menampilkan penanda kecil **DEMO DATA** (sengaja dipertahankan agar data simulasi tidak terbaca sebagai telemetry nyata).
+Label **DEMO DATA** diatur oleh pengaturan widget `showDemoLabel` (default `true`; dashboard demo bawaan men-set `false`). Ubah di Edit widget → Settings. Pada preview: `?label=1`.
 Peran tampilan (`userRole`: viewer/operator/admin) hanya mengatur tombol di UI; hak akses sebenarnya tetap diatur di ThingsBoard.
 
 ### Catatan teknis ThingsBoard (penting)

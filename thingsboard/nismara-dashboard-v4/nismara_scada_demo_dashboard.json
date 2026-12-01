@@ -7,7 +7,7 @@
   "configuration": {
     "description": "SCADA 1 frame penuh untuk layar kontrol / TV, data simulasi bawaan widget",
     "widgets": {
-      "51e562a0-6581-412b-adcf-17175e577430": {
+      "df0e8e92-67ec-4b64-9c71-fee8f5e60a5c": {
         "typeFullFqn": "tenant.nismara_water.scada_single_frame",
         "bundleAlias": "nismara_water",
         "typeAlias": "scada_single_frame",
@@ -20,7 +20,7 @@
         "sizeY": 24,
         "row": 0,
         "col": 0,
-        "id": "51e562a0-6581-412b-adcf-17175e577430",
+        "id": "df0e8e92-67ec-4b64-9c71-fee8f5e60a5c",
         "config": {
           "datasources": [
             {
@@ -57,6 +57,7 @@
             "view": "scada",
             "theme": "dark",
             "dataMode": "demo",
+            "showDemoLabel": false,
             "siteName": "Gedung Utama",
             "userRole": "operator"
           },
@@ -83,7 +84,7 @@
         "layouts": {
           "main": {
             "widgets": {
-              "51e562a0-6581-412b-adcf-17175e577430": {
+              "df0e8e92-67ec-4b64-9c71-fee8f5e60a5c": {
                 "sizeX": 24,
                 "sizeY": 24,
                 "row": 0,

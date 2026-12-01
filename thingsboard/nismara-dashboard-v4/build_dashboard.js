@@ -37,7 +37,7 @@ function build(opts) {
                               : [{ type: 'entity', name: null, entityAliasId: aliasId, filterId: null, dataKeys: KEYS.map(dataKey) }],
       timewindow: { realtime: { timewindowMs: 86400000 }, aggregation: { type: 'NONE', limit: 25000 } },
       showTitle: false, backgroundColor: 'transparent', color: 'rgba(0, 0, 0, 0.87)', padding: '0px', margin: '0px',
-      settings: { view: opts.view, theme: opts.theme || 'dark', dataMode: opts.demo ? 'demo' : 'live', siteName: opts.siteName || 'Gedung Utama', userRole: 'operator' }, title: opts.widgetTitle, dropShadow: false, enableFullscreen: true,
+      settings: { view: opts.view, theme: opts.theme || 'dark', dataMode: opts.demo ? 'demo' : 'live', showDemoLabel: !opts.demo, siteName: opts.siteName || 'Gedung Utama', userRole: 'operator' }, title: opts.widgetTitle, dropShadow: false, enableFullscreen: true,
       enableDataExport: false, widgetStyle: {}, titleStyle: { fontSize: '16px', fontWeight: 400 }, useDashboardTimewindow: false,
       showLegend: false, actions: {}, displayTimewindow: false
     }

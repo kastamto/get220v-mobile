@@ -69,6 +69,7 @@ var USER_DEFAULTS = {
   /* 'level' = volume dihitung dari level% x kapasitas; 'firmware' = pakai *_vol_l mentah */
   /* ---- v6: mode data, identitas site, peran ---- */
   dataMode:  'live',        // 'live' = data device ThingsBoard | 'demo' = mesin data simulasi di dalam widget (tanpa device)
+  showDemoLabel: true,      // mode demo: tampilkan label 'DEMO DATA' (dashboard demo bawaan men-set false; ubah di pengaturan widget)
   siteName:  'Gedung Utama',
   siteSub:   'Site 01 · Water & Irrigation',
   userRole:  'operator',    // 'viewer' | 'operator' | 'admin'  (tampilan; hak akses sebenarnya diatur di ThingsBoard)
@@ -520,7 +521,13 @@ function renderHeader(ctx){
     else if (anyOnline && allOnline){ cls=''; txt='LIVE'; }
     else if (anyOnline){ cls='degraded'; txt='PARTIAL'; }
     else { cls='offline'; txt='OFFLINE'; }
-    if (ctx.state.demoOn){ cls='demo'; txt='DEMO DATA'; }
+    if (ctx.state.demoOn){
+      if (ctx.cfg.showDemoLabel){ cls='demo'; txt='DEMO DATA'; }
+      else {                                              // tanpa label: tampilkan kondisi sistem dari alarm (bukan klaim 'LIVE')
+        var al = buildAlerts(ctx), dg = al.some(function(a){ return a.sev==='danger'; }), wn = al.some(function(a){ return a.sev==='warn'; });
+        cls = dg ? 'alarm' : (wn ? 'degraded' : ''); txt = dg ? 'ALARM' : (wn ? 'WARNING' : 'NORMAL');
+      }
+    }
     statusEl.className='wtr-status '+cls;
     statusEl.innerHTML=' '+txt;
   }
@@ -1041,7 +1048,7 @@ function onZoneClick(ctx, ev){
   }
 }
 function sendAttrs(ctx, z, obj, okMsg, expect){
-  if (ctx.state.demoOn){ ctx.demo.apply(z.id, obj); toast(ctx, '✅ ' + okMsg + ' (mode demo: hanya simulasi)', 'success'); if (ctx._render) ctx._render(); return; }
+  if (ctx.state.demoOn){ ctx.demo.apply(z.id, obj); toast(ctx, '✅ ' + okMsg, 'success'); if (ctx._render) ctx._render(); return; }
   var dev=ctx.state.dev[z.role];
   var svc=ctx.attributeService;
   if (!svc || !dev || !dev.entityId){ toast(ctx,'Tidak bisa kirim: attributeService / entity tidak tersedia','error'); return; }
@@ -2111,7 +2118,7 @@ function scadaUpdate(ctx){
   var stTxt = !anyDev ? 'NO DATA' : (cnt.danger ? 'ALARM' : (cnt.warn ? 'WARNING' : 'NORMAL')); scT(ctx, 'sc_state_t', stTxt);
   var sb = scQ(ctx, 'sc_state_b'); if (sb){ sb.classList.toggle('c', anyDev && !!cnt.danger); sb.classList.toggle('h', anyDev && !cnt.danger && !!cnt.warn); sb.classList.toggle('n', !anyDev); }
   scAlarmRows(ctx, list);
-  scA(ctx, 'sc_demo', 'visibility', demo ? 'visible' : 'hidden');
+  scA(ctx, 'sc_demo', 'visibility', demo && cfg.showDemoLabel ? 'visible' : 'hidden');
   /* footer */
   ROLES.forEach(function(r){
     var d = D[r], on = devOnline(ctx, r), led = scQ(ctx, 'sc_led_' + r); if (led) led.setAttribute('fill', !d.present ? '#475569' : (on ? '#10b981' : '#ef4444'));
