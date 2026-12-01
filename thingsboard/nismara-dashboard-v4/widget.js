@@ -67,6 +67,13 @@ var USER_DEFAULTS = {
   manualMinutes: [5, 10, 15],
 
   /* 'level' = volume dihitung dari level% x kapasitas; 'firmware' = pakai *_vol_l mentah */
+  /* ---- v6: mode data, identitas site, peran ---- */
+  dataMode:  'live',        // 'live' = data device ThingsBoard | 'demo' = mesin data simulasi di dalam widget (tanpa device)
+  siteName:  'Gedung Utama',
+  siteSub:   'Site 01 · Water & Irrigation',
+  userRole:  'operator',    // 'viewer' | 'operator' | 'admin'  (tampilan; hak akses sebenarnya diatur di ThingsBoard)
+  version:   '6.0',
+
   volumeSource: 'level',
   offlineMs: 90000
 };
@@ -130,7 +137,7 @@ self.onInit = function() {
   // view / tabs
   ctx.state.ui = { open:{}, edit:{}, pending:{}, alertsAll:false };
   var view = ctx.cfg.view;
-  if (view==='water' || view==='irrigation'){ rootEl.setAttribute('data-tab', view); rootEl.setAttribute('data-nonav','1'); }
+  if (view==='water' || view==='irrigation' || view==='scada'){ rootEl.setAttribute('data-tab', view); rootEl.setAttribute('data-nonav','1'); }
   rootEl.querySelectorAll('[data-tab-btn]').forEach(function(b){
     b.setAttribute('role','tab');
     b.addEventListener('click', function(){
@@ -173,12 +180,20 @@ self.onInit = function() {
   ctx.state.models = {};
   attachHover(ctx, 'main', rootEl.querySelector('[data-chart]'));
   attachHover(ctx, 'irr', rootEl.querySelector('[data-chart-irr]'));
-  ctx.state.timer = setInterval(function(){ updateAge(ctx); }, 1000);
+  ctx.state.timer = setInterval(function(){ updateAge(ctx); scadaClock(ctx); }, 1000);
+  // navigator ringkas (disimpan per browser)
+  var navT = rootEl.querySelector('[data-nav-toggle]');
+  try { if (window.localStorage.getItem('nismara_nav') === 'min') rootEl.setAttribute('data-nav', 'min'); } catch(e){}
+  if (navT) navT.addEventListener('click', function(){
+    var m = rootEl.getAttribute('data-nav') === 'min'; if (m) rootEl.removeAttribute('data-nav'); else rootEl.setAttribute('data-nav', 'min');
+    try { window.localStorage.setItem('nismara_nav', m ? 'max' : 'min'); } catch(e){}
+  });
 
   bindBtn(rootEl, 'csv',   function(){ exportCSV(ctx); });
   bindBtn(rootEl, 'print', function(){ window.print(); });
 
   function render() {
+    if (ctx.state.demoOn) ctx.data = ctx.demo.data;
     rebuildDevices(ctx);
     rebuildEvents(ctx);
     renderHeader(ctx);
@@ -200,14 +215,20 @@ self.onInit = function() {
     renderChart(ctx);
     renderIrrigChart(ctx);
     renderEvents(ctx);
+    renderScada(ctx);
   }
   ctx._render = render;
+  if (ctx.cfg.dataMode === 'demo'){
+    ctx.state.demoOn = true; ctx.demo = demoInit(ctx);
+    ctx.state.demoTimer = setInterval(function(){ ctx.demo.tick(); render(); }, 3000);
+  }
+  scadaInit(ctx);
   render();
 };
 
 self.onDataUpdated = function(){ if (self.ctx._render) self.ctx._render(); };
 self.onResize = function(){ if (self.ctx && self.ctx.state) { renderChart(self.ctx); renderIrrigChart(self.ctx); } };
-self.onDestroy = function(){ if (self.ctx && self.ctx.state && self.ctx.state.timer) clearInterval(self.ctx.state.timer); };
+self.onDestroy = function(){ var st = self.ctx && self.ctx.state; if (!st) return; if (st.timer) clearInterval(st.timer); if (st.demoTimer) clearInterval(st.demoTimer); if (st.escHandler) document.removeEventListener('keydown', st.escHandler); };
 
 /* ============================ DATA LAYER ============================ */
 function emptyDev(){ return { latest:{}, series:{}, name:null, lastTs:0, present:false }; }
@@ -485,6 +506,7 @@ function renderHeader(ctx){
     else if (anyOnline && allOnline){ cls=''; txt='LIVE'; }
     else if (anyOnline){ cls='degraded'; txt='PARTIAL'; }
     else { cls='offline'; txt='OFFLINE'; }
+    if (ctx.state.demoOn){ cls='demo'; txt='DEMO DATA'; }
     statusEl.className='wtr-status '+cls;
     statusEl.innerHTML=' '+txt;
   }
@@ -1005,6 +1027,7 @@ function onZoneClick(ctx, ev){
   }
 }
 function sendAttrs(ctx, z, obj, okMsg, expect){
+  if (ctx.state.demoOn){ ctx.demo.apply(z.id, obj); toast(ctx, '✅ ' + okMsg + ' (mode demo: hanya simulasi)', 'success'); if (ctx._render) ctx._render(); return; }
   var dev=ctx.state.dev[z.role];
   var svc=ctx.attributeService;
   if (!svc || !dev || !dev.entityId){ toast(ctx,'Tidak bisa kirim: attributeService / entity tidak tersedia','error'); return; }
@@ -1624,3 +1647,567 @@ function formatRuntime(sec){ if(sec==null||isNaN(sec)) return '--'; var s=Math.f
 function formatUptime(sec){ sec=Math.round(sec); var d=Math.floor(sec/86400),h=Math.floor((sec%86400)/3600),m=Math.floor((sec%3600)/60); if(d>0) return d+'d '+h+'h'; if(h>0) return h+'h '+m+'m'; return m+'m '+(sec%60)+'s'; }
 function toast(ctx,msg,type){ var wrap=ctx.$('[data-toast-wrap]'); if(!wrap) return; var t=document.createElement('div'); t.className='wtr-toast '+(type||''); t.textContent=msg; wrap.appendChild(t);
   setTimeout(function(){ t.style.transition='opacity .3s, transform .3s'; t.style.opacity='0'; t.style.transform='translateX(10px)'; setTimeout(function(){ if(t.parentNode) t.parentNode.removeChild(t); },350); },3500); }
+
+/* ====================================================================
+   DEMO DATA ENGINE  (dataMode = 'demo')
+   Membangkitkan telemetry dengan bentuk yang sama persis dengan ThingsBoard (ctx.data), sehingga seluruh
+   halaman memakai jalur kode yang sama dengan data asli. Tidak ada perangkat yang dibutuhkan.
+   Perintah valve (AUTO/MANUAL/OPEN/CLOSE/threshold) hanya berlaku pada simulasi — TIDAK menulis ke device.
+   ==================================================================== */
+function demoInit(ctx){
+  var now = Date.now(), N = 288, STEP = 5*60000;
+  var DEV = {
+    gwt:  { id:'demo-gwt',  name:'nismara gwt' },
+    flow: { id:'demo-flow', name:'nismara transfer' },
+    roof: { id:'demo-roof', name:'nismara roof' },
+    irrG: { id:'demo-irr1', name:'nismara garden lt1' },
+    irrR: { id:'demo-irr2', name:'nismara garden roof' }
+  };
+  var S = {
+    rain:false, scn:'normal', rw:46, rwTot:12400, flowTot:48210, roof:68, pump:false, t:0,
+    zones:{
+      g1:{ soil:[44], valve:0, auto:1, start:30, stop:55, until:0, cycles:11, run:3200, pre:'z1', dev:'irrG', n:1 },
+      g2:{ soil:[58], valve:0, auto:1, start:30, stop:55, until:0, cycles:9,  run:2500, pre:'z2', dev:'irrG', n:1 },
+      r1:{ soil:[37,35], valve:0, auto:1, start:30, stop:55, until:0, cycles:6, run:1800, pre:'z1', dev:'irrR', n:2 }
+    }
+  };
+  var data = [], ser = {};
+  function put(dev, k, ts, v){
+    var id = dev.id + '|' + k;
+    if (!ser[id]){ ser[id] = []; data.push({ datasource:{ entityId:dev.id, entityType:'DEVICE', entityName:dev.name }, dataKey:{ name:k }, data:ser[id] }); }
+    ser[id].push([ts, v]);
+  }
+  function rnd(a,b){ return a + Math.random()*(b-a); }
+
+  function snapshot(ts){
+    var e = S.scn === 'err';
+    var t1 = e ? 0 : 62 + Math.sin(ts/9e5)*3 + rnd(-.05,.05), t2 = e ? 0 : 59 + Math.sin(ts/8e5)*3 + rnd(-.05,.05);
+    put(DEV.gwt,'t1_level',ts,+t1.toFixed(2)); put(DEV.gwt,'t1_vol_l',ts,Math.round(t1*25)); put(DEV.gwt,'t1_dist_cm',ts,e?-1:+(150-t1*1.3).toFixed(1));
+    put(DEV.gwt,'t2_level',ts,+t2.toFixed(2)); put(DEV.gwt,'t2_vol_l',ts,Math.round(t2*25)); put(DEV.gwt,'t2_dist_cm',ts,e?-1:+(150-t2*1.3).toFixed(1));
+    put(DEV.gwt,'balance_diff',ts,+Math.abs(t1-t2).toFixed(2)); put(DEV.gwt,'balance_ok',ts,true);
+    put(DEV.gwt,'rssi',ts,S.scn==='err'?-89:-71); put(DEV.gwt,'uptime_s',ts,59937+Math.round((ts-now)/1000)); put(DEV.gwt,'heap',ts,208740);
+    put(DEV.gwt,'rw_level',ts,+S.rw.toFixed(2)); put(DEV.gwt,'rw_vol_l',ts,Math.round(S.rw*10)); put(DEV.gwt,'rw_dist_cm',ts,+(120-S.rw).toFixed(1));
+    var rf = S.rain ? rnd(9,15) : 0;
+    put(DEV.gwt,'rw_flow_lpm',ts,+rf.toFixed(2)); put(DEV.gwt,'rw_total_liters',ts,Math.round(S.rwTot)); put(DEV.gwt,'rw_pulses_win',ts,Math.round(rf*75));
+    var fl = S.pump ? rnd(21,24) : 0;
+    put(DEV.flow,'flow_lpm',ts,+fl.toFixed(2)); put(DEV.flow,'pump_running',ts,S.pump?1:0); put(DEV.flow,'total_liters',ts,Math.round(S.flowTot)); put(DEV.flow,'pulses_win',ts,Math.round(fl*10));
+    put(DEV.flow,'rssi',ts,-64); put(DEV.flow,'uptime_s',ts,120000+Math.round((ts-now)/1000));
+    put(DEV.roof,'level_pct',ts,+S.roof.toFixed(2)); put(DEV.roof,'distance_cm',ts,+(150-S.roof).toFixed(1)); put(DEV.roof,'volume_l',ts,Math.round(S.roof*90));
+    put(DEV.roof,'pressure_bar',ts,+(S.pump?2.1:2.8+Math.sin(ts/3e5)*.15).toFixed(2));
+    put(DEV.roof,'pump1_status',ts,S.roof<45?1:0); put(DEV.roof,'pump2_status',ts,0);
+    put(DEV.roof,'pump1_runtime_s',ts,5400); put(DEV.roof,'pump2_runtime_s',ts,1200); put(DEV.roof,'pump1_cycles',ts,48); put(DEV.roof,'pump2_cycles',ts,12);
+    put(DEV.roof,'tank_count',ts,4); put(DEV.roof,'rssi',ts,-58); put(DEV.roof,'uptime_s',ts,300000+Math.round((ts-now)/1000));
+    Object.keys(S.zones).forEach(function(id){
+      var z = S.zones[id], d = DEV[z.dev], p = z.pre;
+      put(d, p+'_soil1', ts, +z.soil[0].toFixed(1));
+      if (z.n === 2) put(d, p+'_soil2', ts, +z.soil[1].toFixed(1));
+      if (id === 'g2' && S.scn === 'err') ser[d.id+'|'+p+'_soil1'][ser[d.id+'|'+p+'_soil1'].length-1][1] = -1;
+      put(d,p+'_valve',ts,z.valve); put(d,p+'_auto',ts,z.auto); put(d,p+'_start_pct',ts,z.start); put(d,p+'_stop_pct',ts,z.stop);
+      put(d,p+'_remain_s',ts,z.until>ts?Math.round((z.until-ts)/1000):0); put(d,p+'_cycles',ts,z.cycles); put(d,p+'_runtime_s',ts,Math.round(z.run)); put(d,p+'_fault',ts,0);
+    });
+    ['irrG','irrR'].forEach(function(r){
+      put(DEV[r],'rssi',ts,r==='irrG'?-67:-87); put(DEV[r],'uptime_s',ts,86400+Math.round((ts-now)/1000)); put(DEV[r],'heap',ts,231000);
+      put(DEV[r],'in_window',ts,1); put(DEV[r],'win',ts,'05-09,16-19');
+    });
+  }
+  function step(ts, dtMin){
+    S.rw = Math.max(5, Math.min(98, S.rw + (S.rain ? 0.9*dtMin/5 : -0.05*dtMin/5)));
+    if (S.rain) S.rwTot += 12*dtMin;
+    S.pump = S.roof < 52 || (S.pump && S.roof < 80);
+    if (S.pump){ S.roof += 0.7*dtMin/5; S.flowTot += 22*dtMin; } else S.roof = Math.max(20, S.roof - 0.35*dtMin/5);
+    Object.keys(S.zones).forEach(function(id){
+      var z = S.zones[id], avg = z.n === 2 ? (z.soil[0]+z.soil[1])/2 : z.soil[0];
+      if (z.valve && z.until && ts >= z.until){ z.valve = 0; z.until = 0; }
+      if (z.auto && !z.until){ if (!z.valve && avg < z.start){ z.valve = 1; z.cycles++; } else if (z.valve && avg >= z.stop) z.valve = 0; }
+      var d = z.valve ? 1.6 : -0.18*(S.rain && id !== 'r1' ? -1.5 : 1)*dtMin/5;
+      z.soil = z.soil.map(function(v,i){ return Math.max(8, Math.min(95, v + d*dtMin/5 + (i?0.02:-0.02))); });
+      if (z.valve) z.run += dtMin*60;
+    });
+  }
+  // riwayat 24 jam
+  var t = now - N*STEP;
+  for (var i = 0; i < N; i++, t += STEP){ S.rain = (i > 120 && i < 150) || (i > 230 && i < 250); step(t, 5); snapshot(t); }
+  S.rain = false; snapshot(Date.now());
+
+  var D = { S:S, data:data, ser:ser, DEV:DEV };
+  D.tick = function(){
+    var ts = Date.now(); step(ts, 1); snapshot(ts); S.t++;
+    Object.keys(ser).forEach(function(k){ if (ser[k].length > 3400) ser[k].splice(0, 200); });
+  };
+  D.toggleRain = function(){ S.rain = !S.rain; D.tick(); };
+  D.setScenario = function(sc){
+    S.scn = sc;
+    if (sc === 'dry') Object.keys(S.zones).forEach(function(id){ var z = S.zones[id]; z.soil = z.soil.map(function(){ return 24; }); z.valve = 0; z.until = 0; });
+    D.tick();
+  };
+  D.apply = function(zoneId, obj){                   // dipanggil menggantikan penulisan shared attribute
+    var z = S.zones[zoneId]; if (!z) return;
+    Object.keys(obj).forEach(function(k){
+      var key = k.slice(k.indexOf('_') + 1), v = obj[k];
+      if (key === 'auto'){ z.auto = v ? 1 : 0; if (!v && !z.until) z.valve = 0; }
+      else if (key === 'start_pct') z.start = v;
+      else if (key === 'stop_pct') z.stop = v;
+      else if (key === 'cmd'){
+        var parts = String(v).split('|');
+        if (parts[0] === 'open'){
+          Object.keys(S.zones).forEach(function(o){ var oz = S.zones[o]; if (o !== zoneId && oz.dev === z.dev){ oz.valve = 0; oz.until = 0; } });
+          z.valve = 1; z.until = Date.now() + (parseInt(parts[1], 10) || 5)*60000; z.cycles++;
+        } else { z.valve = 0; z.until = 0; }
+      }
+    });
+    D.tick();
+  };
+  return D;
+}
+
+/* ====================================================================
+   SCADA — SATU FRAME PENUH (SVG 1280x720, menskalakan diri ke ukuran widget; tidak ada scroll / pecahan)
+   Dibangun SEKALI (scadaBuild) lalu hanya atribut/teks yang berubah (scadaUpdate) -> animasi tidak "restart".
+   Penamaan tag instrumen mengikuti konvensi ISA-5.1 (LT=level, FIT=flow, PIT=tekanan, MT=kelembaban, XV=valve, P=pompa).
+   ==================================================================== */
+var SC = { W:1280, H:720, ZG:{ g1:{ x:260, w:156, xv:'XV-401', mt:'MT-401' }, g2:{ x:426, w:156, xv:'XV-402', mt:'MT-402' }, r1:{ x:628, w:232, xv:'XV-403', mt:'MT-403' } } };
+var SC_PRIO = { danger:{ k:'C', n:'CRITICAL', c:'#ef4444' }, warn:{ k:'H', n:'HIGH', c:'#f59e0b' }, info:{ k:'L', n:'LOW', c:'#60a5fa' } };
+
+function scQ(ctx, id){ var c = ctx.state.sc.cache; if (c[id] === undefined) c[id] = ctx.state.sc.svg.querySelector('#' + id) || null; return c[id]; }
+function scT(ctx, id, t){ var e = scQ(ctx, id); if (e && e.textContent !== t) e.textContent = t; }
+function scA(ctx, id, a, v){ var e = scQ(ctx, id); if (e){ v = String(v); if (e.getAttribute(a) !== v) e.setAttribute(a, v); } }
+function scC(ctx, id, cls, on){ var e = scQ(ctx, id); if (e) e.classList.toggle(cls, !!on); }
+function scTx(x, y, s, cls, extra){ return '<text x="' + x + '" y="' + y + '" class="' + cls + '"' + (extra || '') + '>' + esc(s) + '</text>'; }
+
+/* ---------- pembangun elemen statis ---------- */
+function scCyl(reg, id, x, yTop, w, h, color){
+  var rx = w/2, cx = x + rx, ry = Math.max(4, Math.min(10, w*0.12)), yBot = yTop + h;
+  reg[id] = { x:x, yTop:yTop, w:w, h:h, ry:ry, yBot:yBot };
+  var body = 'M' + x + ',' + yTop + ' L' + x + ',' + yBot + ' A' + rx + ',' + ry + ' 0 0 0 ' + (x + w) + ',' + yBot + ' L' + (x + w) + ',' + yTop + ' Z';
+  var s = '<defs><linearGradient id="' + id + '_g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + color + '" stop-opacity=".95"/><stop offset="1" stop-color="' + color + '" stop-opacity=".5"/></linearGradient>' +
+    '<linearGradient id="' + id + '_sh" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".3" stop-color="#fff" stop-opacity=".03"/><stop offset=".72" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".3"/></linearGradient>' +
+    '<clipPath id="' + id + '_c"><path d="' + body + '"/></clipPath></defs>';
+  s += '<path d="' + body + '" class="sc-glass"/>';
+  s += '<g id="' + id + '_wg" clip-path="url(#' + id + '_c)" visibility="hidden">' +
+    '<rect id="' + id + '_w" x="' + x + '" y="' + yBot + '" width="' + w + '" height="0" fill="url(#' + id + '_g)"/>' +
+    '<ellipse id="' + id + '_s" cx="' + cx + '" cy="' + yBot + '" rx="' + rx + '" ry="' + ry + '" fill="' + color + '"/>' +
+    '<ellipse id="' + id + '_s2" cx="' + cx + '" cy="' + yBot + '" rx="' + rx + '" ry="' + ry + '" fill="#fff" opacity=".22"/>' +
+    '<ellipse id="' + id + '_r1" class="wtr-rip" cx="' + cx + '" cy="' + yBot + '" rx="' + (rx*0.9) + '" ry="' + (ry*0.85) + '" fill="none" stroke="#fff" stroke-width="1.2"/>' +
+    '<ellipse id="' + id + '_r2" class="wtr-rip" style="animation-delay:1.6s" cx="' + cx + '" cy="' + yBot + '" rx="' + (rx*0.9) + '" ry="' + (ry*0.85) + '" fill="none" stroke="#fff" stroke-width="1"/>' +
+    '</g>';
+  s += '<g clip-path="url(#' + id + '_c)"><rect x="' + x + '" y="' + yTop + '" width="' + w + '" height="' + (h + ry) + '" fill="url(#' + id + '_sh)"/></g>';
+  for (var k = 1; k <= 3; k++){ var ty = yBot - (k/4)*(h - ry); s += '<line x1="' + (x + w + 2) + '" y1="' + ty.toFixed(1) + '" x2="' + (x + w + 6) + '" y2="' + ty.toFixed(1) + '" class="sc-outline" style="stroke-width:1"/>'; }
+  s += '<path d="' + body.replace(' Z', '') + '" class="sc-outline"/><ellipse cx="' + cx + '" cy="' + yTop + '" rx="' + rx + '" ry="' + ry + '" class="sc-outline" style="fill:rgba(255,255,255,.06)"/>';
+  s += '<g id="' + id + '_err" visibility="hidden"><path d="' + body.replace(' Z', '') + '" fill="none" stroke="#ef4444" stroke-width="2.2"/><ellipse cx="' + cx + '" cy="' + yTop + '" rx="' + rx + '" ry="' + ry + '" fill="none" stroke="#ef4444" stroke-width="2.2"/>' +
+    '<text x="' + cx + '" y="' + (yTop + h/2 + 5) + '" text-anchor="middle" fill="#ef4444" font-size="15" font-weight="800">ERR</text></g>';
+  return s;
+}
+function scPipe(id, pts, kind){
+  var d = 'M' + pts.map(function(p){ return p.join(','); }).join(' L');
+  return '<path d="' + d + '" class="sc-pipe-o"/><path d="' + d + '" class="sc-pipe-i"/><path id="' + id + '" d="' + d + '" class="sc-flow ' + (kind || '') + '"/>';
+}
+function scPump(id, x, y, r, tag, fp){
+  var imp = ''; for (var k = 0; k < 4; k++) imp += '<rect x="' + (x - 2) + '" y="' + (y - r + 7) + '" width="4" height="' + (r - 7) + '" rx="2" transform="rotate(' + (k*45) + ' ' + x + ' ' + y + ')"/>';
+  return '<g class="sc-hit" data-fp="' + fp + '"><circle id="' + id + '_ring" cx="' + x + '" cy="' + y + '" r="' + r + '" class="sc-pump"/>' +
+    '<g id="' + id + '_imp" class="sc-imp">' + imp + '<circle cx="' + x + '" cy="' + y + '" r="4.5" fill="#94a3b8"/></g>' +
+    scTx(x, y + r + 15, tag, 'sc-tag', ' text-anchor="middle"') + scTx(x, y + r + 29, 'STOP', 'sc-st', ' text-anchor="middle" id="' + id + '_st"') + '</g>';
+}
+function scValve(id, x, y, tag, fp){
+  return '<g class="sc-hit" data-fp="' + fp + '"><rect x="' + (x - 20) + '" y="' + (y - 22) + '" width="40" height="44" fill="transparent"/>' +
+    '<path id="' + id + '_b" d="M' + (x - 11) + ',' + (y - 8) + ' L' + (x + 11) + ',' + (y + 8) + ' L' + (x + 11) + ',' + (y - 8) + ' L' + (x - 11) + ',' + (y + 8) + ' Z" class="sc-valve"/>' +
+    '<line x1="' + x + '" y1="' + (y - 9) + '" x2="' + x + '" y2="' + (y - 14) + '" class="sc-outline"/><rect id="' + id + '_a" x="' + (x - 7) + '" y="' + (y - 22) + '" width="14" height="8" rx="2" class="sc-act"/>' +
+    scTx(x + 17, y + 4, tag, 'sc-tag') + '</g>';
+}
+function scInst(id, x, y, w, tag, fp){
+  return '<g class="sc-hit" data-fp="' + fp + '"><rect id="' + id + '_b" x="' + (x - w/2) + '" y="' + y + '" width="' + w + '" height="36" rx="7" class="sc-inst"/>' +
+    scTx(x, y + 13, tag, 'sc-tag', ' text-anchor="middle"') + scTx(x, y + 30, '--', 'sc-val', ' text-anchor="middle" id="' + id + '_v"') + '</g>';
+}
+function scZone(ctx, z, g, y, h){
+  var id = z.id, x = g.x, w = g.w, cx = x + w/2, s = '', n = z.soil.length;
+  s += '<g class="sc-hit" data-fp="valve:' + id + '">' +
+    '<rect id="' + id + '_bg" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="10" fill="#334155" style="transition:fill .8s"/>' +
+    '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="10" fill="url(#sc_soil)"/>' +
+    '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="10" fill="none" stroke="rgba(255,255,255,.2)"/>';
+  s += scTx(x + 10, y + 20, 'ZONE ' + z.label.slice(-1), 'sc-zt') + scTx(x + 10, y + 35, g.mt + ' · --', 'sc-zs', ' id="' + id + '_sub"');
+  s += scTx(x + 10, y + 76, '--', 'sc-zv', ' id="' + id + '_val"') + scTx(x + 10, y + 96, '', 'sc-zs', ' id="' + id + '_rem" style="fill:#d1fae5;font-weight:800"');
+  s += '<rect id="' + id + '_pill" x="' + (x + w - 82) + '" y="' + (y + 8) + '" width="72" height="18" rx="9" fill="#10b981"/>' + scTx(x + w - 46, y + 21, 'OPTIMAL', 'sc-pt', ' text-anchor="middle" id="' + id + '_pt"');
+  var cols = Math.max(3, Math.floor((w*0.55)/36));
+  for (var r = 0; r < 2; r++) for (var c = 0; c < cols; c++){
+    var px = x + w*(0.42 + 0.56*(c + 0.5)/cols), py = y + 98 + r*28 + ((c % 2) ? 8 : 0);
+    s += '<text id="' + id + '_pl' + r + '_' + c + '" x="' + px.toFixed(1) + '" y="' + py + '" text-anchor="middle" font-size="18" opacity=".9">🌿</text>';
+  }
+  s += '<g id="' + id + '_spray" visibility="hidden">';
+  for (var q = 0; q < 3; q++) s += '<circle class="wtr-spray" style="animation-delay:' + (q*0.5) + 's" cx="' + cx + '" cy="' + (y + 78) + '" r="' + Math.min(w*0.24, 52) + '" fill="none" stroke="#7dd3fc" stroke-width="2.5"/>';
+  s += '<text x="' + cx + '" y="' + (y + 85) + '" text-anchor="middle" font-size="20">💦</text></g>';
+  var fr = n === 1 ? [0.5] : [0.25, 0.75];
+  fr.forEach(function(f, k){
+    var px = x + w*f, py = y + h - 40;
+    s += '<rect x="' + (px - 1.5) + '" y="' + py + '" width="3" height="24" rx="1.5" fill="#e2e8f0" opacity=".85"/><circle id="' + id + '_pc' + k + '" cx="' + px + '" cy="' + py + '" r="4" fill="#22d3ee" stroke="#fff" stroke-width="1.2"/>' +
+      '<rect x="' + (px - 22) + '" y="' + (py - 24) + '" width="44" height="17" rx="8.5" fill="rgba(2,6,23,.75)"/>' + scTx(px, py - 11.5, '--', 'sc-pv', ' text-anchor="middle" id="' + id + '_pv' + k + '"');
+  });
+  s += '</g>';
+  return s;
+}
+
+function scadaBuild(ctx){
+  var reg = {}, s = '', cfg = ctx.cfg;
+  s += '<defs><pattern id="sc_grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" class="sc-gridline"/></pattern>' +
+    '<pattern id="sc_soil" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="3" cy="4" r="1.1" fill="#000" opacity=".35"/><circle cx="10" cy="10" r="1.3" fill="#fff" opacity=".12"/></pattern>' +
+    '<linearGradient id="sc_hg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="640" y2="0"><stop offset="0" stop-color="#06b6d4" stop-opacity=".30"/><stop offset="1" stop-color="#06b6d4" stop-opacity="0"/></linearGradient></defs>';
+  s += '<rect width="1280" height="720" class="sc-bg"/>';
+  /* ---------- header ---------- */
+  s += '<g id="sc_gh"><rect x="-4000" y="0" width="9280" height="48" class="sc-hdr"/><rect x="-4000" y="0" width="9280" height="48" fill="url(#sc_hg)"/><line x1="-4000" y1="48" x2="5280" y2="48" class="sc-hline"/>';
+  s += '<rect x="14" y="8" width="32" height="32" rx="9" fill="#0891b2"/><text x="30" y="30" text-anchor="middle" font-size="18">💧</text>';
+  s += scTx(58, 22, 'NISMARA', 'sc-brand') + scTx(58, 38, 'WATER MANAGEMENT SYSTEM · SCADA', 'sc-sub');
+  s += scTx(372, 22, String(cfg.siteName || '').toUpperCase(), 'sc-site') + scTx(372, 38, cfg.siteSub || '', 'sc-sub');
+  var px = 596;
+  [['c', '#ef4444', 'CRIT'], ['h', '#f59e0b', 'HIGH'], ['l', '#60a5fa', 'LOW']].forEach(function(p, i){
+    var x = px + i*84;
+    s += '<rect id="sc_pill_' + p[0] + '" x="' + x + '" y="11" width="78" height="26" rx="13" class="sc-pillbox" style="--pc:' + p[1] + '"/>' +
+      '<circle cx="' + (x + 13) + '" cy="24" r="4.5" fill="' + p[1] + '"/>' + scTx(x + 23, 28.5, p[2], 'sc-pl') + scTx(x + 70, 28.5, '0', 'sc-pn', ' text-anchor="end" id="sc_cnt_' + p[0] + '"');
+  });
+  s += '<rect id="sc_state_b" x="856" y="11" width="92" height="26" rx="13" class="sc-state"/>' + scTx(902, 28.5, 'NORMAL', 'sc-stt', ' text-anchor="middle" id="sc_state_t"');
+  s += '<g id="sc_demo" visibility="hidden"><rect x="956" y="13" width="82" height="22" rx="11" class="sc-demochip"/>' + scTx(997, 28, 'DEMO DATA', 'sc-demotx', ' text-anchor="middle"') + '</g>';
+  s += '<rect x="1046" y="10" width="106" height="28" rx="14" class="sc-user"/><text x="1060" y="29" font-size="13">👤</text>' + scTx(1080, 28.5, String(cfg.userRole || 'operator').toUpperCase(), 'sc-pl');
+  s += scTx(1266, 24, '--:--:--', 'sc-clock', ' text-anchor="end" id="sc_clock"') + scTx(1266, 39, '', 'sc-sub', ' text-anchor="end" id="sc_date"') + '</g>';
+
+  /* ---------- area mimic ---------- */
+  s += '<g id="sc_gm"><rect x="12" y="56" width="900" height="628" rx="12" class="sc-panel"/><rect x="12" y="56" width="900" height="628" rx="12" fill="url(#sc_grid)"/>';
+  s += scTx(26, 78, 'WATER DISTRIBUTION  ·  GWT → TRANSFER → ROOF → BUILDING', 'sc-lbl');
+  s += '<line x1="24" y1="398" x2="900" y2="398" class="sc-sep"/>' + scTx(26, 420, 'RAIN HARVESTING  ·  IRRIGATION', 'sc-lbl');
+
+  // pipa (digambar sebelum peralatan)
+  s += scPipe('sc_pp_gwt', [[69,265],[69,284],[304,284]], '');
+  s += '<path d="M163,265 L163,284" class="sc-pipe-o"/><path d="M163,265 L163,284" class="sc-pipe-i"/>';
+  s += scPipe('sc_pp_roof', [[356,284],[514,284]], '');
+  [514,568,622,676].forEach(function(cx){ s += '<path d="M' + cx + ',262 L' + cx + ',284" class="sc-pipe-o"/><path d="M' + cx + ',262 L' + cx + ',284" class="sc-pipe-i"/>'; });
+  s += scPipe('sc_pp_man', [[514,284],[676,284]], '');
+  s += scPipe('sc_pp_out', [[676,284],[724,284]], '');
+  s += scPipe('sc_pp_b2', [[724,236],[768,236]], '') + scPipe('sc_pp_b1', [[724,332],[768,332]], '') + scPipe('sc_pp_hd1', [[724,236],[724,332]], '');
+  s += scPipe('sc_pp_b2o', [[812,236],[850,236]], '') + scPipe('sc_pp_b1o', [[812,332],[850,332]], '') + scPipe('sc_pp_hd2', [[850,236],[850,332]], '');
+  s += scPipe('sc_pp_bld', [[850,284],[868,284]], '');
+  s += scPipe('sc_pp_rain', [[116,470],[116,496]], 'rain');
+  s += scPipe('sc_pp_stub', [[86,616],[86,664]], 'irr');
+  s += scPipe('sc_pp_h0', [[86,664],[338,664]], 'irr') + scPipe('sc_pp_h1', [[338,664],[504,664]], 'irr') + scPipe('sc_pp_h2', [[504,664],[744,664]], 'irr');
+  ctx.cfg.irrigZones.forEach(function(z){ var g = SC.ZG[z.id]; if (g) s += scPipe('sc_pp_d_' + z.id, [[g.x + g.w/2, 664],[g.x + g.w/2, 616]], 'irr'); });
+
+  // tangki GWT
+  s += scCyl(reg, 'sc_t1', 34, 116, 70, 140, '#38bdf8') + scCyl(reg, 'sc_t2', 128, 116, 70, 140, '#0ea5e9');
+  s += scTx(69, 102, 'GWT-T1', 'sc-title', ' text-anchor="middle"') + scTx(163, 102, 'GWT-T2', 'sc-title', ' text-anchor="middle"');
+  s += scTx(69, 296, '', 'sc-tag', ' text-anchor="middle" id="sc_t1_vol"') + scTx(163, 296, '', 'sc-tag', ' text-anchor="middle" id="sc_t2_vol"');
+  s += scInst('sc_lt101', 69, 318, 86, 'LT-101', 'tank:t1') + scInst('sc_lt102', 163, 318, 86, 'LT-102', 'tank:t2');
+  s += scTx(116, 372, '', 'sc-tag', ' text-anchor="middle" id="sc_bal"');
+  // pompa transfer
+  s += scPump('sc_p201', 330, 284, 26, 'P-201', 'pump:transfer');
+  s += scInst('sc_fit201', 330, 206, 100, 'FIT-201', 'pump:transfer') + '<line x1="330" y1="242" x2="330" y2="258" class="sc-leader"/>';
+  // tangki roof
+  [514,568,622,676].forEach(function(cx, i){ s += scCyl(reg, 'sc_rf' + i, cx - 22, 116, 44, 140, '#22d3ee'); });
+  s += scTx(595, 102, 'ROOF TANK', 'sc-title', ' text-anchor="middle"') + scTx(595, 296, '', 'sc-tag', ' text-anchor="middle" id="sc_rf_vol"');
+  s += scInst('sc_lt301', 595, 318, 100, 'LT-301', 'tank:roof');
+  // booster
+  s += scPump('sc_p302', 790, 236, 22, 'P-302', 'pump:p2') + scPump('sc_p301', 790, 332, 22, 'P-301', 'pump:p1');
+  s += scInst('sc_pit301', 790, 150, 100, 'PIT-301', 'tank:roof') + '<line x1="790" y1="186" x2="790" y2="214" class="sc-leader"/>';
+  // gedung
+  s += '<rect x="868" y="252" width="38" height="64" rx="3" class="sc-bldg"/>';
+  for (var wy = 0; wy < 3; wy++) for (var wx = 0; wx < 2; wx++) s += '<rect x="' + (874 + wx*14) + '" y="' + (260 + wy*17) + '" width="8" height="9" rx="1" class="sc-win"/>';
+  s += scTx(887, 332, 'BUILDING', 'sc-tag', ' text-anchor="middle"');
+
+  // rain harvesting
+  s += '<text x="116" y="466" text-anchor="middle" font-size="26" id="sc_cloud">☁️</text>';
+  s += '<g id="sc_rainfx" visibility="hidden"><g class="wtr-spray" style="animation-duration:1s"><text x="98" y="486" font-size="11">💧</text></g><g class="wtr-spray" style="animation-duration:1.4s"><text x="124" y="490" font-size="11">💧</text></g></g>';
+  s += scCyl(reg, 'sc_rw', 36, 496, 100, 110, '#2dd4bf') + scTx(36, 478, 'RAIN TANK', 'sc-title') + scTx(86, 636, '', 'sc-tag', ' text-anchor="middle" id="sc_rw_vol"');
+  s += scInst('sc_fit102', 196, 448, 96, 'FIT-102', 'tank:rw') + '<line x1="148" y1="470" x2="122" y2="478" class="sc-leader"/>';
+  s += scInst('sc_lt103', 196, 524, 96, 'LT-103', 'tank:rw') + '<line x1="148" y1="542" x2="140" y2="552" class="sc-leader"/>';
+  // taman + valve
+  s += '<rect x="252" y="436" width="338" height="180" rx="14" class="sc-bed"/><rect x="620" y="436" width="248" height="180" rx="14" class="sc-bed"/>';
+  s += scTx(421, 430, 'GARDEN LT.1', 'sc-tag', ' text-anchor="middle" style="letter-spacing:1.6px"') + scTx(744, 430, 'GARDEN ROOF', 'sc-tag', ' text-anchor="middle" style="letter-spacing:1.6px"');
+  ctx.cfg.irrigZones.forEach(function(z){ var g = SC.ZG[z.id]; if (!g) return; s += scZone(ctx, z, g, 444, 164) + scValve('sc_xv_' + z.id, g.x + g.w/2, 640, g.xv, 'valve:' + z.id); });
+  s += '<rect x="774" y="650" width="104" height="26" rx="13" class="sc-src"/>' + scTx(826, 667, 'SOURCE', 'sc-srct', ' text-anchor="middle" id="sc_src"');
+
+  /* ---------- panel kanan: alarm ---------- */
+  s += '<rect x="924" y="56" width="344" height="306" rx="12" class="sc-panel"/>' + scTx(940, 78, 'ALARM SUMMARY', 'sc-lbl');
+  s += '<g class="sc-hit" data-ackall="1"><rect x="1176" y="63" width="80" height="22" rx="11" class="sc-btn"/>' + scTx(1216, 78, 'ACK ALL', 'sc-btnt', ' text-anchor="middle"') + '</g>';
+  s += '<g id="sc_alarm_rows"></g>';
+  /* kpi */
+  var kp = [['sc_k1', 'TOTAL STORED', 924, 374], ['sc_k2', 'RAIN COLLECTED', 1102, 374], ['sc_k3', 'IRRIGATION · 24H', 924, 450], ['sc_k4', 'AVG SOIL', 1102, 450]];
+  kp.forEach(function(k){ s += '<rect x="' + k[2] + '" y="' + k[3] + '" width="166" height="68" rx="10" class="sc-panel"/>' + scTx(k[2] + 12, k[3] + 19, k[1], 'sc-tag') + scTx(k[2] + 12, k[3] + 45, '--', 'sc-kv', ' id="' + k[0] + '_v"') + scTx(k[2] + 12, k[3] + 61, '', 'sc-tag', ' id="' + k[0] + '_s"'); });
+  /* trend */
+  s += '<rect x="924" y="530" width="344" height="154" rx="12" class="sc-panel"/>' + scTx(940, 552, 'TREND · 24 JAM', 'sc-lbl');
+  s += '<g transform="translate(1100,0)">' + [['#38bdf8', 'GWT'], ['#22d3ee', 'ROOF'], ['#2dd4bf', 'RAIN']].map(function(l, i){ return '<circle cx="' + (i*56) + '" cy="548" r="4" fill="' + l[0] + '"/>' + scTx(i*56 + 8, 552, l[1], 'sc-tag'); }).join('') + '</g>';
+  for (var gy = 0; gy <= 3; gy++) s += '<line x1="940" y1="' + (572 + gy*31) + '" x2="1252" y2="' + (572 + gy*31) + '" class="sc-gridline" style="stroke-width:1"/>';
+  s += '<path id="sc_tr0" fill="none" stroke="#38bdf8" stroke-width="2"/><path id="sc_tr1" fill="none" stroke="#22d3ee" stroke-width="2"/><path id="sc_tr2" fill="none" stroke="#2dd4bf" stroke-width="2"/>';
+  s += scTx(940, 676, '-24j', 'sc-tag') + scTx(1252, 676, 'sekarang', 'sc-tag', ' text-anchor="end"');
+
+  s += '</g>';   // akhir sc_gm
+  /* ---------- footer / status bar ---------- */
+  s += '<g id="sc_gf"><rect x="-4000" y="692" width="9280" height="28" class="sc-hdr"/><line x1="-4000" y1="692" x2="5280" y2="692" class="sc-hline"/>';
+  [['gwt', 'GWT'], ['flow', 'TRANSFER'], ['roof', 'ROOF'], ['irrG', 'GARDEN LT.1'], ['irrR', 'GARDEN ROOF']].forEach(function(d, i){
+    var x = 20 + i*170; s += '<circle id="sc_led_' + d[0] + '" cx="' + x + '" cy="706" r="5" fill="#64748b"/><text x="' + (x + 12) + '" y="710" class="sc-ft">' + d[1] + '<tspan class="sc-ftd" dx="8" id="sc_rs_' + d[0] + '"></tspan></text>';
+  });
+  s += scTx(1266, 710, 'v' + (cfg.version || '6.0'), 'sc-ftd', ' text-anchor="end"') + '<text x="1200" y="710" text-anchor="end" class="sc-ftd">UPDATE <tspan class="sc-ft" id="sc_upd">--:--:--</tspan></text></g>';
+  ctx.state.sc.reg = reg;
+  return s;
+}
+
+/* ---------- pembaruan data ---------- */
+function scTank(ctx, id, pct, err){
+  var g = ctx.state.sc.reg[id]; if (!g) return;
+  var show = !err && pct != null && pct > 0.4, lvl = g.yBot - (Math.max(0, Math.min(100, pct || 0))/100)*(g.h - g.ry);
+  scA(ctx, id + '_wg', 'visibility', show ? 'visible' : 'hidden'); scA(ctx, id + '_err', 'visibility', err ? 'visible' : 'hidden');
+  if (!show) return;
+  scA(ctx, id + '_w', 'y', lvl.toFixed(1)); scA(ctx, id + '_w', 'height', (g.yBot + g.ry - lvl + 1).toFixed(1));
+  ['_s', '_s2', '_r1', '_r2'].forEach(function(sfx){ scA(ctx, id + sfx, 'cy', lvl.toFixed(1)); });
+}
+function scInstSet(ctx, id, txt, lvl){ scT(ctx, id + '_v', txt); var b = scQ(ctx, id + '_b'); if (b){ b.classList.toggle('c', lvl === 'c'); b.classList.toggle('h', lvl === 'h'); } }
+function scPumpSet(ctx, id, on, fault){
+  scC(ctx, id + '_imp', 'wtr-spin', on); scC(ctx, id + '_imp', 'on', on); scC(ctx, id + '_ring', 'on', on); scC(ctx, id + '_ring', 'fault', fault);
+  scT(ctx, id + '_st', fault ? 'FAULT' : (on ? 'RUN' : 'STOP')); scC(ctx, id + '_st', 'on', on); scC(ctx, id + '_st', 'bad', fault);
+}
+function scTime(ts){ var d = new Date(ts); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()); }
+function scWrap(txt, n, maxLines){
+  var words = String(txt).split(' '), lines = [], cur = '';
+  words.forEach(function(w){ if ((cur + ' ' + w).trim().length > n && cur){ lines.push(cur); cur = w; } else cur = (cur + ' ' + w).trim(); });
+  if (cur) lines.push(cur);
+  if (lines.length > maxLines){ lines = lines.slice(0, maxLines); lines[maxLines - 1] = lines[maxLines - 1].replace(/.{0,2}$/, '') + '…'; }
+  return lines;
+}
+
+/* ---------- mesin alarm (gaya ISA-18.2: unack berkedip, ACK, RTN) ---------- */
+function scAlarmEngine(ctx, A){
+  var st = ctx.state.alarms || (ctx.state.alarms = {}), now = Date.now(), seen = {};
+  A.forEach(function(a){
+    var id = a.tab + '|' + a.text.replace(/[\d.,%\-]+/g, '#'); seen[id] = 1;
+    var r = st[id];
+    if (!r) st[id] = { id:id, sev:a.sev, text:a.text, tab:a.tab, ts:now, ack:false, rtn:false };
+    else { r.text = a.text; r.sev = a.sev; if (r.rtn){ r.rtn = false; r.ack = false; r.ts = now; } }
+  });
+  Object.keys(st).forEach(function(id){ if (!seen[id]){ if (st[id].ack) delete st[id]; else st[id].rtn = true; } });
+  var ord = { danger:0, warn:1, info:2 };
+  return Object.keys(st).map(function(k){ return st[k]; }).sort(function(a, b){ return (ord[a.sev] - ord[b.sev]) || (b.ts - a.ts); });
+}
+function scAlarmRows(ctx, list){
+  var evs = (ctx.state.events || []).slice(0, 6);
+  var sig = list.map(function(a){ return a.id + a.ack + a.rtn + a.text; }).join('§') + '|' + list.length + '|' + evs.map(function(e){ return e.ts + e.type; }).join('§');
+  if (ctx.state.sc.alarmSig === sig) return; ctx.state.sc.alarmSig = sig;
+  var g = scQ(ctx, 'sc_alarm_rows'); if (!g) return;
+  var s = '', rows = list.slice(0, 5), y = 94;
+  if (!rows.length){
+    s += '<text x="946" y="116" font-size="18">✅</text>' + scTx(974, 112, 'Tidak ada alarm aktif', 'sc-okt') + scTx(974, 127, 'Semua sistem dalam kondisi normal', 'sc-tag'); y = 140;
+  }
+  rows.forEach(function(a, i){
+    var y0 = 94 + i*50, p = SC_PRIO[a.sev], unack = !a.ack, lines = scWrap(a.text, 43, 2);
+    s += '<g class="sc-hit' + (unack && !a.rtn ? ' sc-blink' : '') + '" data-ack="' + esc(a.id) + '"><title>' + esc(a.text) + '</title>' +
+      '<rect x="932" y="' + y0 + '" width="328" height="46" rx="7" fill="' + p.c + '" fill-opacity="' + (a.rtn ? .05 : .12) + '" stroke="' + p.c + '" stroke-opacity=".4"/>' +
+      '<rect x="932" y="' + y0 + '" width="4" height="46" rx="2" fill="' + p.c + '"/>' +
+      scTx(944, y0 + 14, scTime(a.ts), 'sc-tag') + '<text x="1004" y="' + (y0 + 14) + '" font-size="10.5" font-weight="800" fill="' + p.c + '" letter-spacing="1">' + p.n + '</text>' +
+      '<text x="1252" y="' + (y0 + 14) + '" text-anchor="end" font-size="10.5" font-weight="800" fill="' + (a.rtn ? '#10b981' : (unack ? p.c : '#94a3b8')) + '">' + (a.rtn ? (unack ? 'RTN · UNACK' : 'RTN') : (unack ? 'UNACK' : 'ACK')) + '</text>' +
+      lines.map(function(l, k){ return scTx(944, y0 + 29 + k*12, l, 'sc-msg'); }).join('') + '</g>';
+    y = y0 + 54;
+  });
+  if (list.length > 5) s += scTx(1096, y + 8, '+ ' + (list.length - 5) + ' alarm lainnya (lihat halaman Water / Irrigation)', 'sc-tag', ' text-anchor="middle"');
+  /* jurnal event terbaru (mengisi sisa ruang panel) */
+  var room = Math.floor((352 - (y + 22)) / 21);
+  if (room >= 2 && evs.length){
+    s += '<line x1="940" y1="' + (y + 4) + '" x2="1252" y2="' + (y + 4) + '" class="sc-hline"/>' + scTx(940, y + 20, 'EVENT TERBARU', 'sc-evh');
+    evs.slice(0, room - 1).forEach(function(e, i){
+      var yy = y + 40 + i*21, d = new Date(e.ts), col = e.cls === 'on' ? '#10b981' : e.cls === 'bad' ? '#ef4444' : e.cls === 'warn' ? '#f59e0b' : e.cls === 'rain' ? '#2dd4bf' : '#94a3b8';
+      s += '<circle cx="946" cy="' + (yy - 4) + '" r="3.5" fill="' + col + '"/>' + scTx(958, yy, pad2(d.getHours()) + ':' + pad2(d.getMinutes()), 'sc-tag') + scTx(1000, yy, e.type.length > 38 ? e.type.slice(0, 37) + '…' : e.type, 'sc-evt');
+    });
+  }
+  g.innerHTML = s;
+}
+
+function scTrendPath(series, fx, fy){
+  var d = '', started = false;
+  series.forEach(function(p){ var v = parseFloat(p[1]); if (isNaN(v)) return; d += (started ? 'L' : 'M') + fx(p[0]).toFixed(1) + ',' + fy(v).toFixed(1) + ' '; started = true; });
+  return d;
+}
+
+function scadaUpdate(ctx){
+  var cfg = ctx.cfg, D = ctx.state.dev, demo = !!ctx.state.demoOn, now = Date.now();
+  /* GWT */
+  var t1 = lvlOf(ctx,'gwt','t1_level','t1_dist_cm'), t2 = lvlOf(ctx,'gwt','t2_level','t2_dist_cm'), e1 = tankErr(ctx,'gwt','t1_level','t1_dist_cm'), e2 = tankErr(ctx,'gwt','t2_level','t2_dist_cm');
+  scTank(ctx, 'sc_t1', t1, e1); scTank(ctx, 'sc_t2', t2, e2);
+  scInstSet(ctx, 'sc_lt101', e1 ? 'ERR' : (t1 == null ? '--' : t1.toFixed(1) + ' %'), e1 ? 'c' : (t1 != null && t1 < 20 ? 'h' : ''));
+  scInstSet(ctx, 'sc_lt102', e2 ? 'ERR' : (t2 == null ? '--' : t2.toFixed(1) + ' %'), e2 ? 'c' : (t2 != null && t2 < 20 ? 'h' : ''));
+  var v1 = volOf(ctx,'gwt','t1_level','t1_dist_cm','gwtT1CapacityL','t1_vol_l'), v2 = volOf(ctx,'gwt','t2_level','t2_dist_cm','gwtT2CapacityL','t2_vol_l');
+  scT(ctx, 'sc_t1_vol', v1 == null ? '' : formatVol(v1)); scT(ctx, 'sc_t2_vol', v2 == null ? '' : formatVol(v2));
+  var bd = Lv(ctx,'gwt','balance_diff'); scT(ctx, 'sc_bal', (e1 || e2) ? 'BALANCE: ERR' : (bd == null ? '' : 'BALANCE Δ ' + bd.toFixed(1) + '%'));
+  /* transfer */
+  var run = D.flow.present && truthy(Lr(ctx,'flow','pump_running')), fl = Lv(ctx,'flow','flow_lpm'), dry = run && fl != null && fl < cfg.flowDryRunLpm;
+  scPumpSet(ctx, 'sc_p201', run, dry); scInstSet(ctx, 'sc_fit201', fl == null ? '--' : fl.toFixed(1) + ' L/min', dry ? 'c' : '');
+  scC(ctx, 'sc_pp_gwt', 'on', run); scC(ctx, 'sc_pp_roof', 'on', run); scC(ctx, 'sc_pp_man', 'on', run);
+  /* roof */
+  var rl = lvlOf(ctx,'roof','level_pct','distance_cm'), re = tankErr(ctx,'roof','level_pct','distance_cm'), pr = Lv(ctx,'roof','pressure_bar');
+  [0,1,2,3].forEach(function(i){ scTank(ctx, 'sc_rf' + i, rl, re); });
+  scInstSet(ctx, 'sc_lt301', re ? 'ERR' : (rl == null ? '--' : rl.toFixed(1) + ' %'), re ? 'c' : (rl != null && rl < cfg.alarmLevelLow ? 'h' : ''));
+  var rv = volOf(ctx,'roof','level_pct','distance_cm','roofTankCapacityL','volume_l'); scT(ctx, 'sc_rf_vol', rv == null ? '' : formatVol(rv));
+  var b1 = D.roof.present && truthy(Lr(ctx,'roof','pump1_status')), b2 = D.roof.present && truthy(Lr(ctx,'roof','pump2_status')), bon = b1 || b2;
+  scPumpSet(ctx, 'sc_p301', b1, false); scPumpSet(ctx, 'sc_p302', b2, false);
+  scInstSet(ctx, 'sc_pit301', pr == null ? '--' : pr.toFixed(2) + ' bar', pr != null && pr > cfg.pressureHighBar ? 'c' : (pr != null && pr < cfg.pressureLowBar && bon ? 'h' : ''));
+  scC(ctx, 'sc_pp_out', 'on', bon); scC(ctx, 'sc_pp_hd1', 'on', bon); scC(ctx, 'sc_pp_b1', 'on', b1); scC(ctx, 'sc_pp_b2', 'on', b2);
+  scC(ctx, 'sc_pp_b1o', 'on', b1); scC(ctx, 'sc_pp_b2o', 'on', b2); scC(ctx, 'sc_pp_hd2', 'on', bon); scC(ctx, 'sc_pp_bld', 'on', bon);
+  /* rain */
+  var rw = lvlOf(ctx,'gwt','rw_level','rw_dist_cm'), rwE = tankErr(ctx,'gwt','rw_level','rw_dist_cm'), rf = Lv(ctx,'gwt','rw_flow_lpm'), coll = rf != null && rf >= cfg.rwFlowActiveLpm;
+  scTank(ctx, 'sc_rw', rw, rwE);
+  scInstSet(ctx, 'sc_lt103', rwE ? 'ERR' : (rw == null ? '--' : rw.toFixed(1) + ' %'), rwE ? 'c' : (rw != null && rw < cfg.rwLowPct ? 'h' : ''));
+  scInstSet(ctx, 'sc_fit102', rf == null ? '--' : rf.toFixed(1) + ' L/min', '');
+  var wv = volOf(ctx,'gwt','rw_level','rw_dist_cm','rwCapacityL','rw_vol_l'); scT(ctx, 'sc_rw_vol', wv == null ? '' : formatVol(wv));
+  scC(ctx, 'sc_pp_rain', 'on', coll); scA(ctx, 'sc_rainfx', 'visibility', coll ? 'visible' : 'hidden'); scA(ctx, 'sc_cloud', 'opacity', coll ? 1 : 0.55);
+  /* irigasi */
+  var anyOn = {}, srcTxt; var infos = {};
+  cfg.irrigZones.forEach(function(z){
+    var g = SC.ZG[z.id]; if (!g) return; var i = zoneInfo(ctx, z); infos[z.id] = i;
+    var col = i.present ? soilColor(i.avg, i.status) : '#334155';
+    scA(ctx, z.id + '_bg', 'fill', col);
+    scT(ctx, z.id + '_val', i.avg == null ? '--' : i.avg.toFixed(0) + '%');
+    scT(ctx, z.id + '_sub', g.mt + ' · ' + (i.autoMode === false ? 'MANUAL' : (i.autoMode ? 'AUTO' : '--')));
+    scT(ctx, z.id + '_rem', i.on && i.remainS > 0 ? '⏱ ' + formatRuntime(i.remainS) : '');
+    var pill = i.status === 'ok' ? ['OPTIMAL', '#10b981'] : i.status === 'dry' ? ['DRY', '#f59e0b'] : i.status === 'wet' ? ['WET', '#3b82f6'] : ['SENSOR ERR', '#ef4444'];
+    scT(ctx, z.id + '_pt', pill[0]); scA(ctx, z.id + '_pill', 'fill', pill[1]);
+    var plant = i.status === 'dry' ? '🥀' : i.status === 'wet' ? '🌱' : '🌿';
+    for (var r = 0; r < 2; r++) for (var c = 0; c < 20; c++) scT(ctx, z.id + '_pl' + r + '_' + c, plant);
+    scA(ctx, z.id + '_spray', 'visibility', i.on ? 'visible' : 'hidden');
+    z.soil.forEach(function(_, k){ var bad = i.raw[k] != null && i.soils[k] == null || i.raw[k] == null; scT(ctx, z.id + '_pv' + k, bad ? 'ERR' : i.soils[k].toFixed(0) + '%'); scA(ctx, z.id + '_pc' + k, 'fill', bad ? '#ef4444' : '#22d3ee'); });
+    scC(ctx, 'sc_xv_' + z.id + '_b', 'open', i.on); scC(ctx, 'sc_xv_' + z.id + '_a', 'open', i.on); scC(ctx, 'sc_pp_d_' + z.id, 'on', i.on);
+    anyOn[z.id] = i.on;
+  });
+  scC(ctx, 'sc_pp_h0', 'on', !!(anyOn.g1 || anyOn.g2 || anyOn.r1)); scC(ctx, 'sc_pp_stub', 'on', !!(anyOn.g1 || anyOn.g2 || anyOn.r1));
+  scC(ctx, 'sc_pp_h1', 'on', !!(anyOn.g2 || anyOn.r1)); scC(ctx, 'sc_pp_h2', 'on', !!anyOn.r1);
+  var rainOk = rw != null && rw >= cfg.rwLowPct;
+  srcTxt = cfg.irrigSource !== 'rain' || !hasRain(ctx) || rwE || !rainOk ? 'SRC: GWT' : 'SRC: RAIN'; scT(ctx, 'sc_src', srcTxt);
+  /* kpi */
+  var gT = sumVol(v1, v2), parts = [gT, rv, wv].filter(function(x){ return x != null; }), tot = parts.length ? parts.reduce(function(a, b){ return a + b; }, 0) : null;
+  scT(ctx, 'sc_k1_v', tot == null ? '--' : formatVol(tot)); scT(ctx, 'sc_k1_s', 'GWT ' + (gT == null ? '--' : formatVol(gT)) + ' · Roof ' + (rv == null ? '--' : formatVol(rv)));
+  var rt = Lv(ctx,'gwt','rw_total_liters'); scT(ctx, 'sc_k2_v', rt == null ? '--' : formatVol(rt)); scT(ctx, 'sc_k2_s', coll ? 'mengalir ' + rf.toFixed(1) + ' L/min' : 'tidak ada aliran');
+  var fromTs = now - 24*3600000, wl = 0, avgs = [];
+  cfg.irrigZones.forEach(function(z){ var i = infos[z.id]; if (!i || !i.present) return; wl += (onDurationMs(S(ctx, z.role, z.valve), fromTs, now)/60000)*zoneFlow(ctx, z); if (i.avg != null) avgs.push(i.avg); });
+  var actN = Object.keys(anyOn).filter(function(k){ return anyOn[k]; }).length;
+  scT(ctx, 'sc_k3_v', formatVol(wl)); scT(ctx, 'sc_k3_s', actN + ' zona menyiram sekarang');
+  scT(ctx, 'sc_k4_v', avgs.length ? (avgs.reduce(function(a, b){ return a + b; }, 0)/avgs.length).toFixed(0) + ' %' : '--'); scT(ctx, 'sc_k4_s', srcTxt.replace('SRC:', 'sumber air:').toLowerCase());
+  /* trend 24 jam */
+  var sg = vSeries(ctx,'gwt','t1_level','t1_dist_cm'), sr = vSeries(ctx,'roof','level_pct','distance_cm'), sw = vSeries(ctx,'gwt','rw_level','rw_dist_cm');
+  var t0 = now - 24*3600000, fx = function(t){ return 940 + (Math.max(t0, t) - t0)/(now - t0)*312; }, fy = function(v){ return 664 - Math.max(0, Math.min(100, v))/100*92; };
+  scA(ctx, 'sc_tr0', 'd', scTrendPath(sg, fx, fy)); scA(ctx, 'sc_tr1', 'd', scTrendPath(sr, fx, fy)); scA(ctx, 'sc_tr2', 'd', scTrendPath(sw, fx, fy));
+  /* alarm */
+  var list = scAlarmEngine(ctx, buildAlerts(ctx)), cnt = { danger:0, warn:0, info:0 }; list.forEach(function(a){ cnt[a.sev]++; });
+  scT(ctx, 'sc_cnt_c', String(cnt.danger)); scT(ctx, 'sc_cnt_h', String(cnt.warn)); scT(ctx, 'sc_cnt_l', String(cnt.info));
+  var unackC = list.some(function(a){ return !a.ack && !a.rtn && a.sev === 'danger'; });
+  scC(ctx, 'sc_pill_c', 'live', cnt.danger > 0); scC(ctx, 'sc_pill_h', 'live', cnt.warn > 0); scC(ctx, 'sc_pill_l', 'live', cnt.info > 0);
+  scC(ctx, 'sc_cnt_c', 'sc-blink', unackC);
+  var stTxt = cnt.danger ? 'ALARM' : (cnt.warn ? 'WARNING' : 'NORMAL'); scT(ctx, 'sc_state_t', stTxt);
+  var sb = scQ(ctx, 'sc_state_b'); if (sb){ sb.classList.toggle('c', !!cnt.danger); sb.classList.toggle('h', !cnt.danger && !!cnt.warn); }
+  scAlarmRows(ctx, list);
+  scA(ctx, 'sc_demo', 'visibility', demo ? 'visible' : 'hidden');
+  /* footer */
+  ROLES.forEach(function(r){
+    var d = D[r], on = devOnline(ctx, r), led = scQ(ctx, 'sc_led_' + r); if (led) led.setAttribute('fill', !d.present ? '#475569' : (on ? '#10b981' : '#ef4444'));
+    var rs = Lv(ctx, r, 'rssi'); scT(ctx, 'sc_rs_' + r, !d.present ? 'n/a' : (on ? (rs == null ? 'OK' : Math.round(rs) + ' dBm') : 'OFFLINE'));
+  });
+  var lt = ctx.state.lastDataTs; scT(ctx, 'sc_upd', lt ? scTime(lt) : '--:--:--');
+}
+function scadaFit(ctx){
+  var sc = ctx.state.sc; if (!sc || !sc.built) return;
+  var host = sc.svg.parentNode, w = host.clientWidth, h = host.clientHeight; if (!w || !h) return;
+  if (sc.fw === w && sc.fh === h) return; sc.fw = w; sc.fh = h;
+  var a = w/h, VW = 1280, VH = 720, vx = 0;
+  if (a >= 1280/720){ VW = 720*a; vx = -(VW - 1280)/2; } else VH = Math.min(1280/a, 1500);
+  sc.svg.setAttribute('viewBox', vx.toFixed(1) + ' 0 ' + VW.toFixed(1) + ' ' + VH.toFixed(1));
+  var extra = VH - 720;
+  scA(ctx, 'sc_gm', 'transform', 'translate(0,' + (extra/2).toFixed(1) + ')'); scA(ctx, 'sc_gf', 'transform', 'translate(0,' + extra.toFixed(1) + ')');
+}
+function scadaClock(ctx){
+  if (!ctx.state.sc || !ctx.state.sc.built) return;
+  var d = new Date(); scT(ctx, 'sc_clock', scTime(d.getTime()));
+  var dn = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'][d.getDay()], mn = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'][d.getMonth()];
+  scT(ctx, 'sc_date', dn + ', ' + pad2(d.getDate()) + ' ' + mn + ' ' + d.getFullYear());
+}
+
+/* ---------- faceplate (popup kontrol / info) ---------- */
+function fpRow(l, v){ return '<div class="fp-r"><span>' + l + '</span><b>' + v + '</b></div>'; }
+function fpCanControl(ctx){ return ctx.cfg.irrigControl && ctx.cfg.userRole !== 'viewer'; }
+function fpHtml(ctx, key){
+  var p = key.split(':'), kind = p[0], id = p[1], h = '', title = '', sub = '';
+  if (kind === 'valve'){
+    var z = ctx.cfg.irrigZones.filter(function(x){ return x.id === id; })[0]; if (!z) return '';
+    var i = zoneInfo(ctx, z), g = SC.ZG[id], can = fpCanControl(ctx) && i.online, ed = ctx.state.ui.edit[id] || {};
+    title = g.xv + ' · ' + z.label; sub = 'Katup solenoid · ' + g.mt;
+    h += fpRow('Status valve', '<span class="fp-pill ' + (i.on ? 'ok' : '') + '">' + (i.valveHas ? (i.on ? 'OPEN' : 'CLOSED') : '--') + '</span>') +
+      fpRow('Mode', i.autoMode === true ? 'AUTO' : (i.autoMode === false ? 'MANUAL' : '--')) +
+      fpRow('Kelembaban tanah', (i.avg == null ? '--' : i.avg.toFixed(1) + ' %') + ' <small>(' + i.status.toUpperCase() + ')</small>') +
+      fpRow('Siklus / sisa waktu', (i.cycles == null ? '--' : Math.round(i.cycles)) + ' · ' + (i.on && i.remainS > 0 ? formatRuntime(i.remainS) : '-')) +
+      '<div class="fp-msg">' + esc(i.msg) + '</div>';
+    h += '<div class="fp-act' + (can ? '' : ' off') + '"><div class="fp-seg"><button data-fpa="auto" class="' + (i.autoMode === true ? 'act' : '') + '">AUTO</button><button data-fpa="manual" class="' + (i.autoMode === false ? 'act' : '') + '">MANUAL</button></div>' +
+      '<div class="fp-btns">' + ctx.cfg.manualMinutes.map(function(m){ return '<button class="fp-b" data-fpa="open" data-min="' + m + '">▶ ' + m + ' mnt</button>'; }).join('') + '<button class="fp-b stop" data-fpa="close">■ STOP</button></div>' +
+      '<div class="fp-th"><label>Mulai &lt; %<input type="number" min="0" max="100" data-fpin="start" value="' + (ed.start != null ? ed.start : i.dry) + '"></label><label>Stop ≥ %<input type="number" min="0" max="100" data-fpin="stop" value="' + (ed.stop != null ? ed.stop : i.target) + '"></label><button class="fp-b" data-fpa="save">Simpan</button></div></div>' +
+      (can ? '' : '<div class="fp-note">' + (ctx.cfg.userRole === 'viewer' ? 'Peran VIEWER: kontrol dinonaktifkan.' : 'Device offline / kontrol dimatikan.') + '</div>');
+  } else if (kind === 'tank'){
+    var map = { t1:['LT-101 · GWT Tank 1','gwt','t1_level','t1_dist_cm','gwtT1CapacityL','t1_vol_l'], t2:['LT-102 · GWT Tank 2','gwt','t2_level','t2_dist_cm','gwtT2CapacityL','t2_vol_l'], rw:['LT-103 / FIT-102 · Rain Water Tank','gwt','rw_level','rw_dist_cm','rwCapacityL','rw_vol_l'], roof:['LT-301 / PIT-301 · Roof Tank','roof','level_pct','distance_cm','roofTankCapacityL','volume_l'] }[id];
+    if (!map) return ''; title = map[0]; sub = 'Transmitter level ultrasonik';
+    var lv = lvlOf(ctx, map[1], map[2], map[3]), er = tankErr(ctx, map[1], map[2], map[3]), vo = volOf(ctx, map[1], map[2], map[3], map[4], map[5]), ds = Lv(ctx, map[1], map[3]);
+    var tr = trendText(vSeries(ctx, map[1], map[2], map[3]), lv);
+    h += fpRow('Level', er ? '<span class="fp-pill bad">SENSOR ERR</span>' : (lv == null ? '--' : lv.toFixed(1) + ' %')) + fpRow('Volume', vo == null ? '--' : formatVol(vo)) + fpRow('Kapasitas', formatVol(ctx.cfg[map[4]])) + fpRow('Jarak sensor', ds == null ? '--' : (ds < 0 ? 'ERR' : ds.toFixed(1) + ' cm')) + fpRow('Tren (90 mnt)', esc(tr.txt || '--'));
+    if (id === 'rw'){ var f = Lv(ctx, 'gwt', 'rw_flow_lpm'), t = Lv(ctx, 'gwt', 'rw_total_liters'); h += fpRow('Flow masuk', f == null ? '--' : f.toFixed(1) + ' L/min') + fpRow('Total terkumpul', t == null ? '--' : formatVol(t)); }
+    if (id === 'roof'){ var pb = Lv(ctx, 'roof', 'pressure_bar'); h += fpRow('Tekanan', pb == null ? '--' : pb.toFixed(2) + ' bar'); }
+  } else if (kind === 'pump'){
+    if (id === 'transfer'){
+      var on = truthy(Lr(ctx, 'flow', 'pump_running')), fl = Lv(ctx, 'flow', 'flow_lpm'), tt = Lv(ctx, 'flow', 'total_liters'), up = Lv(ctx, 'flow', 'uptime_s');
+      title = 'P-201 · Transfer Pump'; sub = 'GWT → Roof · FIT-201';
+      h += fpRow('Status', '<span class="fp-pill ' + (on ? 'ok' : '') + '">' + (on ? 'RUNNING' : 'STOPPED') + '</span>') + fpRow('Flow', fl == null ? '--' : fl.toFixed(2) + ' L/min') + fpRow('Totalizer', tt == null ? '--' : formatVol(tt)) + fpRow('Uptime device', up == null ? '--' : formatUptime(up));
+    } else {
+      var n = id === 'p1' ? 1 : 2, st = truthy(Lr(ctx, 'roof', 'pump' + n + '_status')), rt = Lv(ctx, 'roof', 'pump' + n + '_runtime_s'), cy = Lv(ctx, 'roof', 'pump' + n + '_cycles');
+      title = 'P-30' + n + ' · Booster ' + n; sub = 'Pompa booster roof';
+      h += fpRow('Status', '<span class="fp-pill ' + (st ? 'ok' : '') + '">' + (st ? 'RUNNING' : 'STOPPED') + '</span>') + fpRow('Runtime', rt == null ? '--' : formatRuntime(rt)) + fpRow('Siklus start', cy == null ? '--' : Math.round(cy));
+    }
+  }
+  return '<div class="fp-h"><div><div class="fp-t">' + esc(title) + '</div><div class="fp-s">' + esc(sub) + '</div></div><button class="fp-x" data-fpclose title="Tutup (Esc)">✕</button></div><div class="fp-body">' + h + '</div>';
+}
+function fpRender(ctx){
+  var box = ctx.$('[data-fp-box]'); if (!box) return;
+  var key = ctx.state.ui.fp;
+  if (!key){ box.classList.remove('open'); return; }
+  var ae = document.activeElement; if (ae && ae.tagName === 'INPUT' && box.contains(ae)) return;
+  box.innerHTML = fpHtml(ctx, key); box.classList.add('open');
+}
+function fpAction(ctx, btn){
+  var key = ctx.state.ui.fp || ''; if (key.indexOf('valve:') !== 0) return;
+  var zid = key.split(':')[1], z = ctx.cfg.irrigZones.filter(function(x){ return x.id === zid; })[0]; if (!z || !fpCanControl(ctx)) return;
+  var pre = zPrefix(z), act = btn.getAttribute('data-fpa'), st = Date.now(), box = ctx.$('[data-fp-box]');
+  if (act === 'auto' || act === 'manual'){ var a = {}; a[pre + '_auto'] = (act === 'auto'); sendAttrs(ctx, z, a, 'Mode ' + (act === 'auto' ? 'AUTO' : 'MANUAL'), { auto:(act === 'auto') }); }
+  else if (act === 'open'){ var m = parseInt(btn.getAttribute('data-min'), 10) || 5, c = {}; c[pre + '_cmd'] = 'open|' + m + '|' + st; sendAttrs(ctx, z, c, 'Buka ' + SC.ZG[zid].xv + ' ' + m + ' menit', { valve:true }); }
+  else if (act === 'close'){ var d = {}; d[pre + '_cmd'] = 'close|0|' + st; sendAttrs(ctx, z, d, 'Tutup ' + SC.ZG[zid].xv, { valve:false }); }
+  else if (act === 'save'){
+    var s = parseFloat(box.querySelector('[data-fpin="start"]').value), e = parseFloat(box.querySelector('[data-fpin="stop"]').value);
+    if (isNaN(s) || isNaN(e) || s < 0 || e > 100 || e <= s){ toast(ctx, 'Nilai tidak valid: stop harus > mulai (0–100)', 'error'); return; }
+    var t = {}; t[pre + '_start_pct'] = s; t[pre + '_stop_pct'] = e; delete ctx.state.ui.edit[zid];
+    sendAttrs(ctx, z, t, 'Threshold ' + SC.ZG[zid].xv + ' disimpan', { start:s, stop:e });
+  }
+}
+
+/* ---------- init / render ---------- */
+function scadaInit(ctx){
+  var host = ctx.$('[data-scada-svg]'); if (!host) return;
+  ctx.state.sc = { built:false, cache:{}, reg:{}, svg:null, alarmSig:'' };
+  host.innerHTML = '<svg viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid meet" class="sc-svg" role="img" aria-label="SCADA water management system">' + scadaBuild(ctx) + '</svg>';
+  ctx.state.sc.svg = host.querySelector('svg'); ctx.state.sc.built = true;
+  var box = ctx.$('[data-fp-box]');
+  host.addEventListener('click', function(ev){
+    var ack = ev.target.closest('[data-ack]'), all = ev.target.closest('[data-ackall]'), fp = ev.target.closest('[data-fp]');
+    if (ack){ var r = ctx.state.alarms && ctx.state.alarms[ack.getAttribute('data-ack')]; if (r){ r.ack = true; ctx.state.sc.alarmSig = ''; scadaUpdate(ctx); } return; }
+    if (all){ Object.keys(ctx.state.alarms || {}).forEach(function(k){ ctx.state.alarms[k].ack = true; }); ctx.state.sc.alarmSig = ''; scadaUpdate(ctx); toast(ctx, 'Semua alarm di-acknowledge', 'success'); return; }
+    if (fp){ ctx.state.ui.fp = fp.getAttribute('data-fp'); fpRender(ctx); }
+  });
+  if (box){
+    box.addEventListener('click', function(ev){
+      if (ev.target.closest('[data-fpclose]')){ ctx.state.ui.fp = null; fpRender(ctx); return; }
+      var b = ev.target.closest('[data-fpa]'); if (b) fpAction(ctx, b);
+    });
+    box.addEventListener('input', function(ev){
+      var t = ev.target, k = t.getAttribute && t.getAttribute('data-fpin'); if (!k) return;
+      var id = (ctx.state.ui.fp || '').split(':')[1], e = ctx.state.ui.edit[id] || (ctx.state.ui.edit[id] = {}); e[k] = t.value;
+    });
+  }
+  ctx.state.escHandler = function(ev){ if (ev.key === 'Escape' && ctx.state.ui.fp && ctx.state.rootEl.isConnected){ ctx.state.ui.fp = null; fpRender(ctx); } };
+  document.addEventListener('keydown', ctx.state.escHandler);
+  scadaClock(ctx); scadaFit(ctx);
+  if (window.ResizeObserver){ try { new ResizeObserver(function(){ scadaFit(ctx); }).observe(host); } catch(e){} }
+}
+function renderScada(ctx){
+  if (!ctx.state.sc || !ctx.state.sc.built) return;
+  scadaFit(ctx); scadaUpdate(ctx); fpRender(ctx);
+}

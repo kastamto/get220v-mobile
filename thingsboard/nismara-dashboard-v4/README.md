@@ -11,6 +11,28 @@ firmware/nismara_gwt/ + nismara_irrigation/   sumber kode (edit di sini, lalu ja
 preview.html                 preview standalone dengan data simulasi (node build_preview.js)
 ```
 
+
+## v6 — SCADA satu frame + navigator (enterprise)
+
+Halaman pertama (**SCADA**) menampilkan seluruh pabrik air dalam **satu frame** yang menskalakan diri ke ukuran widget
+(tanpa scroll, tanpa terpecah): GWT → Transfer → Roof → Booster → Gedung, Rain Harvesting, 3 zona irigasi, tag instrumen
+ISA-5.1 (LT/FIT/PIT/MT/XV/P), panel alarm gaya ISA-18.2 (CRITICAL/HIGH/LOW, UNACK berkedip, ACK, RTN), jurnal event,
+KPI, tren 24 jam, dan status bar komunikasi. Halaman lain (Overview, Water, Irrigation, Analytics, Events) ada di **navigator** kiri
+(bisa diciutkan). Klik valve/pompa/tangki → *faceplate* (kontrol AUTO/MANUAL, buka 5/10/15 menit, threshold). Esc menutup.
+
+| File | Isi |
+|---|---|
+| `nismara_water_bundle.json` | 4 widget: Overview (navigator + SCADA), **SCADA Single Frame**, Water, Irrigation |
+| `nismara_dashboard.json` | dashboard LIVE lengkap (alias `nismara*`) |
+| `nismara_irrigation_dashboard.json` | dashboard LIVE khusus irigasi |
+| `nismara_enterprise_demo_dashboard.json` | dashboard DEMO lengkap — tanpa device |
+| `nismara_scada_demo_dashboard.json` | dashboard DEMO SCADA saja (layar kontrol / TV) |
+
+**Mode data** (`dataMode` di pengaturan widget): `live` = telemetry device ThingsBoard; `demo` = mesin data simulasi di dalam widget
+(riwayat 24 jam + pergerakan realistis, tanpa device). Pada mode demo, perintah valve hanya mengubah simulasi — **tidak menulis ke device** —
+dan header menampilkan penanda kecil **DEMO DATA** (sengaja dipertahankan agar data simulasi tidak terbaca sebagai telemetry nyata).
+Peran tampilan (`userRole`: viewer/operator/admin) hanya mengatur tombol di UI; hak akses sebenarnya tetap diatur di ThingsBoard.
+
 ## Import (2 langkah)
 1. **Widgets bundle dulu**: Widgets Library → Widgets bundles → Import → `nismara_water_bundle.json`
 2. **Dashboard**: Dashboards → Import → `nismara_dashboard.json` (lengkap, semua tab)

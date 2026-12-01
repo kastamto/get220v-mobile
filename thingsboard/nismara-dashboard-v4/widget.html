@@ -1,6 +1,6 @@
 <!--
 ==============================================================================
-  SIAGA-RM / NISMARA  WATER SYSTEM OVERVIEW  v5  (multi-datasource)  by get220v
+  SIAGA-RM / NISMARA  WATER MANAGEMENT SYSTEM  v6  (multi-datasource)  by get220v
   ---------------------------------------------------------------------------
   Rantai: Rain Water -> GWT (2 tank) -> Transfer Pump -> Roof Tank (booster)
           + Smart Irrigation (Garden Lt.1 = 2 zone, Garden Roof = 1 zone)
@@ -474,6 +474,98 @@
 .wtr-tank-readout{top:auto;bottom:112px;text-shadow:0 2px 10px rgba(0,0,0,.45)}
 .wtr-root[data-theme="light"] .wtr-tank-readout{text-shadow:0 1px 6px rgba(255,255,255,.8)}
 
+
+/* =====================================================================
+   v6 : SCADA satu frame + tampilan enterprise
+   ===================================================================== */
+.wtr-root[data-tab="scada"] [data-tabs]:not([data-tabs~="scada"]){display:none}
+.wtr-root[data-tab="scada"] .mn{display:flex;flex-direction:column;overflow:hidden;padding:10px}
+.scada{flex:1;min-height:0;position:relative}
+.scada-frame{position:absolute;inset:0;border-radius:14px;overflow:hidden;background:var(--bg-1);border:1px solid var(--card-border);box-shadow:var(--shadow)}
+.scada-frame [data-scada-svg]{position:absolute;inset:0}
+.sc-svg{width:100%;height:100%;display:block}
+.sc-svg text{font-family:-apple-system,BlinkMacSystemFont,Inter,'Segoe UI',Roboto,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.sc-bg{fill:var(--bg-1)}
+.sc-hdr{fill:rgba(2,8,23,.55)}.wtr-root[data-theme="light"] .sc-hdr{fill:rgba(255,255,255,.85)}
+.sc-hline,.sc-sep{stroke:var(--card-border);stroke-width:1}.sc-sep{stroke-dasharray:5 6}
+.sc-panel{fill:var(--card-bg);stroke:var(--card-border);stroke-width:1}
+.sc-gridline{stroke:rgba(148,163,184,.08);stroke-width:1}
+.sc-brand{fill:var(--text-1);font-size:17px;font-weight:800;letter-spacing:2.2px}
+.sc-site{fill:var(--text-1);font-size:13px;font-weight:800;letter-spacing:1.2px}
+.sc-sub{fill:var(--text-3);font-size:11px;font-weight:600;letter-spacing:.6px}
+.sc-clock{fill:var(--text-1);font-size:20px;font-weight:800;letter-spacing:.5px}
+.sc-lbl{fill:var(--text-3);font-size:12px;font-weight:800;letter-spacing:1.8px}
+.sc-title{fill:var(--text-1);font-size:13px;font-weight:800;letter-spacing:.4px}
+.sc-tag{fill:var(--text-3);font-size:11px;font-weight:700}
+.sc-val{fill:var(--text-1);font-size:16px;font-weight:800}
+.sc-kv{fill:var(--text-1);font-size:23px;font-weight:800}
+.sc-msg{fill:var(--text-2);font-size:11.5px;font-weight:600}
+.sc-okt{fill:var(--success);font-size:14px;font-weight:800}
+.sc-st{fill:var(--text-4);font-size:11px;font-weight:800;letter-spacing:.8px}.sc-st.on{fill:var(--success)}.sc-st.bad{fill:var(--danger)}
+.sc-ft{fill:var(--text-2);font-size:11px;font-weight:800;letter-spacing:.6px}.sc-ftd{fill:var(--text-3);font-size:10.5px;font-weight:600}
+.sc-pl{fill:var(--text-2);font-size:11px;font-weight:800;letter-spacing:.8px}.sc-pn{fill:var(--text-1);font-size:13px;font-weight:800}
+.sc-pillbox{fill:rgba(148,163,184,.08);stroke:var(--card-border)}.sc-pillbox.live{fill:color-mix(in srgb,var(--pc) 16%,transparent);stroke:var(--pc)}
+.sc-state{fill:rgba(16,185,129,.16);stroke:rgba(16,185,129,.55)}.sc-state.h{fill:rgba(245,158,11,.18);stroke:#f59e0b}.sc-state.c{fill:rgba(239,68,68,.2);stroke:#ef4444}
+.sc-stt{fill:var(--text-1);font-size:12px;font-weight:800;letter-spacing:1.4px}
+.sc-demochip{fill:rgba(245,158,11,.14);stroke:rgba(245,158,11,.55)}.sc-demotx{fill:#f59e0b;font-size:10px;font-weight:800;letter-spacing:1.2px}
+.sc-user{fill:rgba(148,163,184,.1);stroke:var(--card-border)}
+.sc-btn{fill:rgba(6,182,212,.14);stroke:rgba(6,182,212,.55)}.sc-btnt{fill:var(--water-1);font-size:10.5px;font-weight:800;letter-spacing:.8px}
+.sc-inst{fill:var(--card-bg);stroke:var(--card-border);stroke-width:1.3}.sc-inst.h{fill:rgba(245,158,11,.14);stroke:#f59e0b}.sc-inst.c{fill:rgba(239,68,68,.16);stroke:#ef4444;animation:scBlink 1.2s steps(2,start) infinite}
+.sc-hit{cursor:pointer}.sc-hit:hover .sc-inst{stroke:var(--water-1)}
+.sc-glass{fill:rgba(148,163,184,.07)}
+.sc-outline{fill:none;stroke:rgba(148,163,184,.6);stroke-width:1.4}
+.sc-pipe-o{fill:none;stroke:rgba(100,116,139,.6);stroke-width:9;stroke-linejoin:round;stroke-linecap:butt}
+.sc-pipe-i{fill:none;stroke:#0b1426;stroke-width:5.5;stroke-linejoin:round}.wtr-root[data-theme="light"] .sc-pipe-i{stroke:#e2e8f0}
+.sc-flow{fill:none;stroke:#22d3ee;stroke-width:3;stroke-dasharray:8 8;stroke-linecap:round;opacity:0;transition:opacity .4s}
+.sc-flow.on{opacity:1;animation:wtrFlow .7s linear infinite}.sc-flow.rain{stroke:#2dd4bf}.sc-flow.irr{stroke:#34d399}
+.sc-leader{stroke:var(--text-4);stroke-width:1;stroke-dasharray:3 3}
+.sc-pump{fill:rgba(148,163,184,.08);stroke:rgba(148,163,184,.6);stroke-width:2.4;transition:all .3s}.sc-pump.on{stroke:#10b981;fill:rgba(16,185,129,.14)}.sc-pump.fault{stroke:#ef4444;fill:rgba(239,68,68,.14)}
+.sc-imp rect{fill:#64748b}.sc-imp.on rect{fill:#10b981}
+.sc-valve{fill:#475569;stroke:rgba(255,255,255,.4);stroke-width:1;transition:fill .3s}.sc-valve.open{fill:#10b981}
+.sc-act{fill:#334155;stroke:rgba(255,255,255,.3)}.sc-act.open{fill:#10b981}
+.sc-bldg{fill:rgba(148,163,184,.08);stroke:rgba(148,163,184,.6);stroke-width:1.5}.sc-win{fill:rgba(34,211,238,.4)}
+.sc-bed{fill:rgba(120,80,40,.16);stroke:rgba(180,120,70,.55);stroke-width:3}
+.sc-zt{fill:#fff;font-size:12.5px;font-weight:800;opacity:.92;paint-order:stroke;stroke:rgba(0,0,0,.35);stroke-width:2}
+.sc-zs{fill:#fff;font-size:11px;font-weight:700;opacity:.85}
+.sc-zv{fill:#fff;font-size:34px;font-weight:800;paint-order:stroke;stroke:rgba(0,0,0,.35);stroke-width:3}
+.sc-pt{fill:#fff;font-size:10px;font-weight:800;letter-spacing:.6px}.sc-pv{fill:#e2e8f0;font-size:11px;font-weight:800}
+.sc-src{fill:rgba(45,212,191,.14);stroke:rgba(45,212,191,.55)}
+.sc-srct{fill:var(--text-1);font-size:11px;font-weight:800;letter-spacing:.8px}
+.sc-evh{fill:var(--text-3);font-size:11px;font-weight:800;letter-spacing:1.6px}
+.sc-evt{fill:var(--text-2);font-size:11.5px;font-weight:600}
+@keyframes scBlink{50%{opacity:.3}}.sc-blink{animation:scBlink 1s steps(2,start) infinite}
+
+/* faceplate */
+.sc-fp{position:absolute;right:12px;bottom:40px;width:332px;max-height:calc(100% - 120px);overflow:auto;background:var(--card-bg);backdrop-filter:blur(14px);border:1px solid var(--card-border);border-radius:14px;box-shadow:0 24px 50px -18px rgba(0,0,0,.8);display:none;z-index:5}
+.wtr-root[data-theme="light"] .sc-fp{background:rgba(255,255,255,.96)}
+.sc-fp.open{display:block;animation:wtrToastIn .2s ease}
+.fp-h{display:flex;justify-content:space-between;gap:10px;padding:12px 14px;border-bottom:1px solid var(--card-border);background:linear-gradient(90deg,rgba(6,182,212,.16),transparent)}
+.fp-t{font-size:13px;font-weight:800;color:var(--text-1)}.fp-s{font-size:10.5px;color:var(--text-3);margin-top:2px}
+.fp-x{color:var(--text-3);font-size:14px;padding:2px 6px;border-radius:6px}.fp-x:hover{background:var(--glass);color:var(--text-1)}
+.fp-body{padding:10px 14px 14px;display:flex;flex-direction:column;gap:6px}
+.fp-r{display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:5px 0;border-bottom:1px solid var(--card-border);color:var(--text-3)}.fp-r b{color:var(--text-1);font-weight:700}.fp-r small{color:var(--text-3);font-weight:600}
+.fp-pill{padding:2px 9px;border-radius:999px;background:rgba(148,163,184,.16);color:var(--text-2);font-size:10.5px;font-weight:800}.fp-pill.ok{background:var(--success-soft);color:var(--success)}.fp-pill.bad{background:var(--danger-soft);color:var(--danger)}
+.fp-msg{font-size:11px;color:var(--text-2);line-height:1.45;padding:6px 0}
+.fp-act{display:flex;flex-direction:column;gap:8px;margin-top:2px}.fp-act.off{opacity:.45;pointer-events:none}
+.fp-seg{display:inline-flex;align-self:flex-start;border:1px solid var(--card-border);border-radius:8px;overflow:hidden}.fp-seg button{padding:6px 14px;font-size:11px;font-weight:800;color:var(--text-3);background:var(--glass)}.fp-seg button.act{background:var(--water-1);color:#04121a}
+.fp-btns{display:flex;gap:6px;flex-wrap:wrap}.fp-b{padding:6px 11px;border-radius:8px;font-size:11px;font-weight:800;background:rgba(52,211,153,.13);border:1px solid rgba(52,211,153,.4);color:var(--soil)}.fp-b:hover{background:rgba(52,211,153,.26)}.fp-b.stop{background:rgba(239,68,68,.13);border-color:rgba(239,68,68,.4);color:var(--danger)}
+.fp-th{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;background:var(--inset);border:1px solid var(--card-border);border-radius:8px;padding:8px 10px}
+.fp-th label{font-size:9.5px;color:var(--text-3);text-transform:uppercase;letter-spacing:.6px}.fp-th input{display:block;width:66px;margin-top:3px;padding:5px 7px;background:var(--inset);border:1px solid var(--card-border);border-radius:6px;color:var(--text-1);font-size:12px;font-family:inherit;outline:none}
+.fp-note{font-size:10.5px;color:var(--warning);padding-top:4px}
+
+/* status chip DEMO (kecil, jelas) */
+.wtr-status.demo{background:rgba(245,158,11,.14);border-color:rgba(245,158,11,.4);color:#f59e0b}.wtr-status.demo::before{background:#f59e0b;box-shadow:0 0 8px #f59e0b;animation:none}
+
+/* navigator ringkas */
+.nv-toggle{padding:8px 10px;border-radius:10px;background:var(--glass);border:1px solid var(--card-border);color:var(--text-3);font-size:12px;font-weight:800}
+.nv-toggle:hover{color:var(--text-1)}
+.wtr-root[data-nav="min"] .wtr-shell{grid-template-columns:64px minmax(0,1fr)}
+.wtr-root[data-nav="min"] .nv{padding:14px 8px;align-items:center}
+.wtr-root[data-nav="min"] .nv .lb,.wtr-root[data-nav="min"] .nv-title,.wtr-root[data-nav="min"] .wtr-brand,.wtr-root[data-nav="min"] .nv-devs,.wtr-root[data-nav="min"] .nv-theme{display:none}
+.wtr-root[data-nav="min"] .nv-btn{justify-content:center;padding:10px}.wtr-root[data-nav="min"] .nv-btn .bdg{position:absolute;top:0;right:0;margin:0}
+.wtr-root[data-nav="min"] .nv-btn{position:relative}
+.wtr-root[data-nav="min"] .nv-brand{justify-content:center}
+
 /* RESPONSIVE (container query -> mengikuti lebar widget, bukan layar) */
 @container wtr (max-width:1050px){.b-3{grid-column:span 6}.b-4,.b-5,.b-7,.b-8{grid-column:span 12}.wtr-3col{grid-template-columns:1fr 1fr}}
 @container wtr (max-width:760px){
@@ -492,17 +584,18 @@
 @container wtr (max-width:480px){.kgrid{grid-template-columns:1fr}.b-3{grid-column:span 12}.kx-v{font-size:28px}.hero-ring{width:170px;height:170px}}
 </style>
 
-<div class="wtr-root" data-wtr-root data-tab="overview" data-theme="dark">
+<div class="wtr-root" data-wtr-root data-tab="scada" data-theme="dark">
 <div class="wtr-shell">
 
   <!-- ===== SIDEBAR ===== -->
   <aside class="nv">
     <div class="nv-brand">
       <div class="wtr-logo">💧</div>
-      <div><div class="nv-title" data-bind="systemName">Water System</div><div class="wtr-brand">⚡ SIAGA Nextgen · v5</div></div>
+      <div><div class="nv-title" data-bind="systemName">Water System</div><div class="wtr-brand">⚡ SIAGA Nextgen · v6</div></div>
     </div>
     <nav class="nv-nav" data-tabs-nav role="tablist" aria-label="Dashboard sections">
-      <button class="nv-btn active" data-tab-btn="overview" data-title="Overview"><span class="ic">🗺️</span><span class="lb">Overview</span></button>
+      <button class="nv-btn active" data-tab-btn="scada" data-title="SCADA · Plant Mimic"><span class="ic">🖥️</span><span class="lb">SCADA</span></button>
+      <button class="nv-btn" data-tab-btn="overview" data-title="Overview"><span class="ic">🗺️</span><span class="lb">Overview</span></button>
       <button class="nv-btn" data-tab-btn="water" data-title="Water System"><span class="ic">💧</span><span class="lb">Water</span><span class="bdg" data-badge="water"></span></button>
       <button class="nv-btn" data-tab-btn="irrigation" data-title="Smart Irrigation"><span class="ic">🌱</span><span class="lb">Irrigation</span><span class="bdg" data-badge="irrigation"></span></button>
       <button class="nv-btn" data-tab-btn="analytics" data-title="Analytics"><span class="ic">📈</span><span class="lb">Analytics</span></button>
@@ -516,12 +609,12 @@
       <div class="wtr-dev-chip" data-dev-chip="irrG"><span class="led"></span>Garden Lt.1 <b data-bind="chipIrrG">--</b></div>
       <div class="wtr-dev-chip" data-dev-chip="irrR"><span class="led"></span>Garden Roof <b data-bind="chipIrrR">--</b></div>
     </div>
-    <div class="nv-foot"><button class="nv-theme" data-theme-toggle title="Ganti tema terang / gelap">☀️ Tema terang</button></div>
+    <div class="nv-foot"><button class="nv-theme" data-theme-toggle title="Ganti tema terang / gelap">☀️ Tema terang</button><button class="nv-toggle" data-nav-toggle title="Ciutkan / lebarkan navigator">⇔</button></div>
   </aside>
 
   <!-- ===== MAIN ===== -->
   <main class="mn" data-main>
-    <header class="tb">
+    <header class="tb" data-tabs="overview water irrigation analytics events">
       <div>
         <div class="tb-title" data-bind="pageTitle">Overview</div>
         <div class="wtr-hdr-sub" data-bind="systemSub">Rain → GWT → Transfer → Roof · Smart Irrigation</div>
@@ -532,7 +625,9 @@
       </div>
     </header>
 
-    <div class="wtr-alerts" data-alerts aria-live="polite"></div>
+    <div class="scada" data-tabs="scada"><div class="scada-frame"><div data-scada-svg></div><div class="sc-fp" data-fp-box role="dialog" aria-label="Faceplate"></div></div></div>
+
+    <div class="wtr-alerts" data-alerts aria-live="polite" data-tabs="overview water irrigation analytics events"></div>
 
     <!-- ================= OVERVIEW ================= -->
     <div class="bento" data-tabs="overview">

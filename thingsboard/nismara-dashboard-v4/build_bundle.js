@@ -12,6 +12,11 @@ const settingsSchema = JSON.stringify({
     properties: {
       view: { type: 'string', title: 'View', default: 'full' },
       systemName: { type: 'string', title: 'Judul sistem', default: 'NISMARA Water System' },
+      dataMode: { type: 'string', title: 'Sumber data', default: 'live' },
+      siteName: { type: 'string', title: 'Nama site (header SCADA)', default: 'Gedung Utama' },
+      siteSub: { type: 'string', title: 'Sub-judul site', default: 'Site 01 · Water & Irrigation' },
+      userRole: { type: 'string', title: 'Peran tampilan (viewer menonaktifkan kontrol)', default: 'operator' },
+      theme: { type: 'string', title: 'Tema awal', default: 'dark' },
       irrigControl: { type: 'boolean', title: 'Aktifkan kontrol irigasi (kirim shared attribute)', default: true },
       gwtT1CapacityL: num('Kapasitas GWT Tank 1 (L)', 2500),
       gwtT2CapacityL: num('Kapasitas GWT Tank 2 (L)', 2500),
@@ -25,7 +30,11 @@ const settingsSchema = JSON.stringify({
   },
   form: [
     { key: 'view', type: 'rc-select', multiple: false, items: [
-      { value: 'full', label: 'Full (semua tab)' }, { value: 'water', label: 'Water only' }, { value: 'irrigation', label: 'Irrigation only' } ] },
+      { value: 'full', label: 'Full (navigator + SCADA)' }, { value: 'scada', label: 'SCADA saja (1 frame)' }, { value: 'water', label: 'Water only' }, { value: 'irrigation', label: 'Irrigation only' } ] },
+    { key: 'dataMode', type: 'rc-select', multiple: false, items: [ { value: 'live', label: 'Live (data device ThingsBoard)' }, { value: 'demo', label: 'Demo (data simulasi bawaan widget)' } ] },
+    { key: 'userRole', type: 'rc-select', multiple: false, items: [ { value: 'viewer', label: 'Viewer' }, { value: 'operator', label: 'Operator' }, { value: 'admin', label: 'Admin' } ] },
+    { key: 'theme', type: 'rc-select', multiple: false, items: [ { value: 'dark', label: 'Gelap' }, { value: 'light', label: 'Terang' } ] },
+    'siteName', 'siteSub',
     'systemName', 'irrigControl', 'gwtT1CapacityL', 'gwtT2CapacityL', 'rwCapacityL', 'roofTankCapacityL',
     'soilDryPct', 'soilWetPct', 'zoneFlowLpm', 'offlineMs'
   ]
@@ -52,7 +61,8 @@ const mk = (slug, name, desc, view, sx, sy) => ({
 });
 
 const widgetTypes = [
-  mk('water_system_overview', 'NISMARA Water System Overview', 'Rain → GWT → Transfer → Roof + Smart Irrigation (semua tab)', 'full', 24, 26),
+  mk('water_system_overview', 'NISMARA Water System Overview', 'Navigator + SCADA 1 frame + Overview, Water, Irrigation, Analytics, Events', 'full', 24, 26),
+  mk('scada_single_frame', 'NISMARA SCADA (Single Frame)', 'Plant mimic lengkap dalam 1 frame: alarm ISA, faceplate kontrol, tren, status komunikasi', 'scada', 24, 20),
   mk('water_system', 'NISMARA Water System', 'GWT, Rain Water, Transfer Pump, Roof Tank (tanpa irigasi)', 'water', 24, 22),
   mk('smart_irrigation', 'NISMARA Smart Irrigation', '3 zona irigasi: gauge soil, kontrol auto/manual, threshold, tren', 'irrigation', 24, 20)
 ];
