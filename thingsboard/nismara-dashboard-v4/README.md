@@ -33,6 +33,14 @@ KPI, tren 24 jam, dan status bar komunikasi. Halaman lain (Overview, Water, Irri
 dan header menampilkan penanda kecil **DEMO DATA** (sengaja dipertahankan agar data simulasi tidak terbaca sebagai telemetry nyata).
 Peran tampilan (`userRole`: viewer/operator/admin) hanya mengatur tombol di UI; hak akses sebenarnya tetap diatur di ThingsBoard.
 
+### Catatan teknis ThingsBoard (penting)
+ThingsBoard mengompilasi `templateHtml` sebagai template Angular dan men-scope CSS di dalam `<style>` dengan atribut `[_ngcontent-*]`
+yang **hanya** dipasang pada elemen statis. Elemen buatan JavaScript (SVG SCADA, kartu zona, alarm, tooltip) tidak memilikinya,
+sehingga tampil tanpa gaya (teks/latar hitam). Karena itu `build_bundle.js` mengeluarkan CSS dari template dan menyuntiknya lewat JS
+(`lib_build.js`: setiap selector diberi awalan `.wtr-root` agar tidak bocor ke halaman ThingsBoard).
+Tes regresi (meniru scoping Angular, membuktikan bug lama dan perbaikannya):
+`node dashboard_tests/tb_encapsulation.test.js`  (butuh Playwright).
+
 ## Import (2 langkah)
 1. **Widgets bundle dulu**: Widgets Library → Widgets bundles → Import → `nismara_water_bundle.json`
 2. **Dashboard**: Dashboards → Import → `nismara_dashboard.json` (lengkap, semua tab)

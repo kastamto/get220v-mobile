@@ -7,7 +7,7 @@
   "configuration": {
     "description": "Navigator + SCADA 1 frame, memakai data simulasi bawaan widget (tanpa device)",
     "widgets": {
-      "85851ea7-447f-4fc8-b284-c36c8aea03cb": {
+      "93a18995-308b-4de5-ad1f-1cacdc4b902c": {
         "typeFullFqn": "tenant.nismara_water.water_system_overview",
         "bundleAlias": "nismara_water",
         "typeAlias": "water_system_overview",
@@ -20,7 +20,7 @@
         "sizeY": 24,
         "row": 0,
         "col": 0,
-        "id": "85851ea7-447f-4fc8-b284-c36c8aea03cb",
+        "id": "93a18995-308b-4de5-ad1f-1cacdc4b902c",
         "config": {
           "datasources": [
             {
@@ -83,7 +83,7 @@
         "layouts": {
           "main": {
             "widgets": {
-              "85851ea7-447f-4fc8-b284-c36c8aea03cb": {
+              "93a18995-308b-4de5-ad1f-1cacdc4b902c": {
                 "sizeX": 24,
                 "sizeY": 24,
                 "row": 0,

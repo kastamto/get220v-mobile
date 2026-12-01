@@ -81,7 +81,21 @@ var USER_DEFAULTS = {
 
 var ROLES = ['gwt','flow','roof','irrG','irrR'];
 
+/* CSS disuntikkan oleh JS (bukan <style> di template) supaya ikut mengenai elemen buatan JavaScript.
+   Alasan: ThingsBoard men-scope CSS template dengan atribut Angular [_ngcontent-*] yang tidak dimiliki elemen dinamis. */
+function wtrInjectCss(){
+  if (typeof WTR_CSS === 'undefined') return;             // mode pengembangan: CSS masih inline di widget.html
+  var h = 0, i; for (i = 0; i < WTR_CSS.length; i++) h = ((h << 5) - h + WTR_CSS.charCodeAt(i)) | 0;
+  var id = 'wtr-style-' + (h >>> 0).toString(36) + '-' + WTR_CSS.length;
+  var old = document.querySelectorAll('style[data-wtr-style]');
+  for (i = 0; i < old.length; i++) if (old[i].id !== id && old[i].parentNode) old[i].parentNode.removeChild(old[i]);   // buang versi lama
+  if (document.getElementById(id)) return;
+  var st = document.createElement('style'); st.id = id; st.setAttribute('data-wtr-style', '1'); st.textContent = WTR_CSS;
+  document.head.appendChild(st);
+}
+
 self.onInit = function() {
+  wtrInjectCss();
   var ctx = self.ctx;
   var $root = (ctx.$container && ctx.$container[0]) ? ctx.$container[0] : document;
   var rootEl = $root.querySelector('[data-wtr-root]');
@@ -1905,7 +1919,7 @@ function scadaBuild(ctx){
   // gedung
   s += '<rect x="868" y="252" width="38" height="64" rx="3" class="sc-bldg"/>';
   for (var wy = 0; wy < 3; wy++) for (var wx = 0; wx < 2; wx++) s += '<rect x="' + (874 + wx*14) + '" y="' + (260 + wy*17) + '" width="8" height="9" rx="1" class="sc-win"/>';
-  s += scTx(887, 332, 'BUILDING', 'sc-tag', ' text-anchor="middle"');
+  s += scTx(881, 332, 'BUILDING', 'sc-tag', ' text-anchor="middle" style="font-size:10px"');
 
   // rain harvesting
   s += '<text x="116" y="466" text-anchor="middle" font-size="26" id="sc_cloud">☁️</text>';
@@ -2058,12 +2072,15 @@ function scadaUpdate(ctx){
     scT(ctx, z.id + '_val', i.avg == null ? '--' : i.avg.toFixed(0) + '%');
     scT(ctx, z.id + '_sub', g.mt + ' · ' + (i.autoMode === false ? 'MANUAL' : (i.autoMode ? 'AUTO' : '--')));
     scT(ctx, z.id + '_rem', i.on && i.remainS > 0 ? '⏱ ' + formatRuntime(i.remainS) : '');
-    var pill = i.status === 'ok' ? ['OPTIMAL', '#10b981'] : i.status === 'dry' ? ['DRY', '#f59e0b'] : i.status === 'wet' ? ['WET', '#3b82f6'] : ['SENSOR ERR', '#ef4444'];
+    var pill = !i.present ? ['NO DATA', '#64748b'] : i.status === 'ok' ? ['OPTIMAL', '#10b981'] : i.status === 'dry' ? ['DRY', '#f59e0b'] : i.status === 'wet' ? ['WET', '#3b82f6'] : ['SENSOR ERR', '#ef4444'];
     scT(ctx, z.id + '_pt', pill[0]); scA(ctx, z.id + '_pill', 'fill', pill[1]);
-    var plant = i.status === 'dry' ? '🥀' : i.status === 'wet' ? '🌱' : '🌿';
+    var plant = !i.present ? '' : (i.status === 'dry' ? '🥀' : i.status === 'wet' ? '🌱' : '🌿');
     for (var r = 0; r < 2; r++) for (var c = 0; c < 20; c++) scT(ctx, z.id + '_pl' + r + '_' + c, plant);
     scA(ctx, z.id + '_spray', 'visibility', i.on ? 'visible' : 'hidden');
-    z.soil.forEach(function(_, k){ var bad = i.raw[k] != null && i.soils[k] == null || i.raw[k] == null; scT(ctx, z.id + '_pv' + k, bad ? 'ERR' : i.soils[k].toFixed(0) + '%'); scA(ctx, z.id + '_pc' + k, 'fill', bad ? '#ef4444' : '#22d3ee'); });
+    z.soil.forEach(function(_, k){
+      var nodata = !i.present, bad = !nodata && (i.raw[k] == null || i.soils[k] == null);
+      scT(ctx, z.id + '_pv' + k, nodata ? '--' : (bad ? 'ERR' : i.soils[k].toFixed(0) + '%')); scA(ctx, z.id + '_pc' + k, 'fill', nodata ? '#64748b' : (bad ? '#ef4444' : '#22d3ee'));
+    });
     scC(ctx, 'sc_xv_' + z.id + '_b', 'open', i.on); scC(ctx, 'sc_xv_' + z.id + '_a', 'open', i.on); scC(ctx, 'sc_pp_d_' + z.id, 'on', i.on);
     anyOn[z.id] = i.on;
   });
@@ -2090,8 +2107,9 @@ function scadaUpdate(ctx){
   var unackC = list.some(function(a){ return !a.ack && !a.rtn && a.sev === 'danger'; });
   scC(ctx, 'sc_pill_c', 'live', cnt.danger > 0); scC(ctx, 'sc_pill_h', 'live', cnt.warn > 0); scC(ctx, 'sc_pill_l', 'live', cnt.info > 0);
   scC(ctx, 'sc_cnt_c', 'sc-blink', unackC);
-  var stTxt = cnt.danger ? 'ALARM' : (cnt.warn ? 'WARNING' : 'NORMAL'); scT(ctx, 'sc_state_t', stTxt);
-  var sb = scQ(ctx, 'sc_state_b'); if (sb){ sb.classList.toggle('c', !!cnt.danger); sb.classList.toggle('h', !cnt.danger && !!cnt.warn); }
+  var anyDev = ROLES.some(function(r){ return D[r].present; });
+  var stTxt = !anyDev ? 'NO DATA' : (cnt.danger ? 'ALARM' : (cnt.warn ? 'WARNING' : 'NORMAL')); scT(ctx, 'sc_state_t', stTxt);
+  var sb = scQ(ctx, 'sc_state_b'); if (sb){ sb.classList.toggle('c', anyDev && !!cnt.danger); sb.classList.toggle('h', anyDev && !cnt.danger && !!cnt.warn); sb.classList.toggle('n', !anyDev); }
   scAlarmRows(ctx, list);
   scA(ctx, 'sc_demo', 'visibility', demo ? 'visible' : 'hidden');
   /* footer */

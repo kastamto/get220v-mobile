@@ -1,8 +1,7 @@
 // Build ThingsBoard widgets bundle JSON dari widget.html + widget.js
 //   node build_bundle.js   ->  nismara_water_bundle.json
 const fs = require('fs');
-const html = fs.readFileSync(__dirname + '/widget.html', 'utf8');
-const js = fs.readFileSync(__dirname + '/widget.js', 'utf8');
+const { templateHtml: html, controllerScript: js } = require('./lib_build').prepare();   // CSS keluar dari template -> disuntik JS (lihat lib_build.js)
 const ALIAS = 'nismara_water';
 
 const num = (title, def) => ({ type: 'number', title, default: def });

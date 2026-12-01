@@ -1,7 +1,6 @@
 // node build_preview.js -> preview.html  (standalone; memakai MESIN DEMO di dalam widget, bisa dibuka langsung di browser)
 const fs = require('fs');
-const html = fs.readFileSync(__dirname + '/widget.html', 'utf8');
-const js = fs.readFileSync(__dirname + '/widget.js', 'utf8');
+const { templateHtml: html, controllerScript: js } = require('./lib_build').prepare();   // CSS keluar dari template -> disuntik JS (lihat lib_build.js)
 const esc = s => JSON.stringify(s).replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
 
 const page = `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
